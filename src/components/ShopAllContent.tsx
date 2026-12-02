@@ -52,7 +52,7 @@ export default function ShopAllContent({ page }: { page: number }) {
               </p>
             </div>
 
-            <div className="relative h-[160px] w-full shrink-0 overflow-hidden sm:w-[280px] lg:h-[160px] lg:w-[280px]">
+            <div className="relative -mx-6 h-[160px] w-[calc(100%+3rem)] shrink-0 overflow-hidden sm:mx-0 sm:w-[280px] lg:h-[160px] lg:w-[280px]">
               <Image
                 src="/sections/about-hero.jpg"
                 alt="Woman gently touching her face, showcasing smooth, glowing skin"

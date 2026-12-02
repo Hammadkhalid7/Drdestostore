@@ -30,7 +30,7 @@ export default function AboutPage() {
 
         {/* Hero image */}
         <div className="mx-auto max-w-[1800px] px-6 sm:px-10">
-          <div className="relative aspect-[16/7] w-full overflow-hidden">
+          <div className="relative -mx-6 aspect-[16/7] w-[calc(100%+3rem)] overflow-hidden sm:mx-0 sm:w-full">
             <Image
               src="/sections/about-hero.jpg"
               alt="Woman gently touching her face with closed eyes"

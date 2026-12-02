@@ -105,7 +105,7 @@ export default function CategoryContent({
               <p className="mt-4 max-w-xl text-base text-ink/60">{subheading}</p>
             </div>
 
-            <div className="relative h-[160px] w-full shrink-0 overflow-hidden sm:w-[280px] lg:h-[160px] lg:w-[280px]">
+            <div className="relative -mx-6 h-[160px] w-[calc(100%+3rem)] shrink-0 overflow-hidden sm:mx-0 sm:w-[280px] lg:h-[160px] lg:w-[280px]">
               <Image src={heroImage} alt={heroAlt} fill sizes="(min-width: 640px) 280px, 100vw" className="object-cover" />
             </div>
           </div>
