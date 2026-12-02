@@ -52,12 +52,12 @@ export default function ShopAllContent({ page }: { page: number }) {
               </p>
             </div>
 
-            <div className="relative h-[160px] w-[280px] shrink-0 overflow-hidden lg:h-[160px] lg:w-[280px]">
+            <div className="relative h-[160px] w-full shrink-0 overflow-hidden sm:w-[280px] lg:h-[160px] lg:w-[280px]">
               <Image
                 src="/sections/about-hero.jpg"
                 alt="Woman gently touching her face, showcasing smooth, glowing skin"
                 fill
-                sizes="280px"
+                sizes="(min-width: 640px) 280px, 100vw"
                 className="object-cover"
               />
             </div>
