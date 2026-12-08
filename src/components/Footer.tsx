@@ -6,7 +6,7 @@ const SHOP_LINKS = [
   { label: "All Skincare", href: "/category/skincare" },
   { label: "All Haircare", href: "/category/haircare" },
   { label: "Body Care", href: "/category/body-care" },
-  { label: "Sunscreens", href: "/category/sunscreens" },
+  { label: "Sunscreens", href: "/category/sunscreen" },
   { label: "New Arrivals", href: "/new-arrivals" },
   { label: "Special Offers", href: "/offers" },
 ];

@@ -26,7 +26,13 @@ const FALLBACK_ITEMS: CartItem[] = [
 const DEFAULT_DATA: OrderConfirmationData = {
   customerName: "Amina Hassan",
   email: "amina@example.com",
+  phone: "",
   country: "United Arab Emirates",
+  street: "",
+  apartment: "",
+  city: "",
+  state: "",
+  notes: "",
   paymentLabel: "Credit / Debit Cards",
   items: FALLBACK_ITEMS,
   subtotal: 50,
@@ -112,8 +118,8 @@ export default function OrderConfirmationContent() {
                 ORDER #{data.orderNumber}
               </p>
               <p className="mt-4 text-sm leading-relaxed text-ink/60">
-                This is a simulated confirmation. No order has been submitted and no
-                payment has been taken.
+                We&apos;ve received your order and our team will begin preparing it
+                shortly.
               </p>
 
               <div className="mt-8 flex flex-col gap-4 sm:flex-row">

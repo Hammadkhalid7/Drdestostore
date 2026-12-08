@@ -1,51 +1,26 @@
 import ProductGridSection, { type Product } from "@/components/ProductGridSection";
+import { getAllProducts } from "@/lib/products";
 
-const PRODUCTS: Product[] = [
-  {
-    name: "Tresemme shampoo pro collection",
-    brand: "TRESEMME",
-    description: "Keratin shampoo to control frizzy hair and smo...",
-    price: "AED 20.00",
-    oldPrice: "AED 25.00",
-    image: "/products/2912-v2.png",
-    href: "/product/tresemme-shampoo-pro-collection",
-  },
-  {
-    name: "Now solutions castor oil for hair",
-    brand: "NOW SOLUTIONS",
-    description: "This Now Foods castor oil has anti-inflammator...",
-    price: "AED 45.00",
-    oldPrice: "AED 50.00",
-    image: "/products/2910-v2.png",
-    href: "/product/now-solutions-castor-oil",
-  },
-  {
-    name: "Now vegetable glycerin",
-    brand: "DR DESTA SELECTION",
-    description: "Pure Vegetable Glycerin Is An Outstanding Mois...",
-    price: "AED 45.00",
-    oldPrice: "AED 50.00",
-    image: "/products/2908-v2.png",
-    href: "/product/now-vegetable-glycerin",
-  },
-  {
-    name: "Now solutions almond oil",
-    brand: "NOW SOLUTIONS",
-    description: "100% Pure Moisturizing Oil Nourishing Promotes...",
-    price: "AED 45.00",
-    oldPrice: "AED 50.00",
-    image: "/products/2906-v2.png",
-    href: "/product/now-solutions-almond-oil",
-  },
+const ORDERED_HREFS = [
+  "/product/tresemme-shampoo-pro-collection",
+  "/product/now-solutions-castor-oil",
+  "/product/now-vegetable-glycerin",
+  "/product/now-solutions-almond-oil",
 ];
 
-export default function NewArrivalsSection() {
+export default async function NewArrivalsSection() {
+  const allProducts = await getAllProducts();
+  const byHref = new Map(allProducts.map((p) => [p.href, p]));
+  const products: Product[] = ORDERED_HREFS.map((href) => byHref.get(href)).filter(
+    (p): p is NonNullable<typeof p> => p !== undefined
+  );
+
   return (
     <ProductGridSection
       eyebrow="JUST DISCOVERED"
       heading="New to your routine."
       viewAllHref="/new-arrivals"
-      products={PRODUCTS}
+      products={products}
     />
   );
 }

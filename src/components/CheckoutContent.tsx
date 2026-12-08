@@ -79,11 +79,23 @@ export default function CheckoutContent() {
     const lastName = (data.get("lastName") as string) || "Hassan";
     const email = (data.get("email") as string) || "amina@example.com";
     const country = (data.get("country") as string) || "United Arab Emirates";
+    const phone = (data.get("phone") as string) || "";
+    const street = (data.get("street") as string) || "";
+    const apartment = (data.get("apartment") as string) || "";
+    const city = (data.get("city") as string) || "";
+    const state = (data.get("state") as string) || "";
+    const notes = (data.get("notes") as string) || "";
 
     const payload: OrderReviewData = {
       customerName: `${firstName} ${lastName}`.trim(),
       email,
+      phone,
       country,
+      street,
+      apartment,
+      city,
+      state,
+      notes,
       paymentLabel: selectedMethod.label,
       items: cartItems,
       subtotal,
@@ -203,6 +215,7 @@ export default function CheckoutContent() {
                     </label>
                     <input
                       id="street"
+                      name="street"
                       type="text"
                       placeholder="House number and street name"
                       className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink placeholder:text-ink/40 focus:border-ink focus:outline-none"
@@ -216,6 +229,7 @@ export default function CheckoutContent() {
                     </label>
                     <input
                       id="apartment"
+                      name="apartment"
                       type="text"
                       className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink focus:border-ink focus:outline-none"
                     />
@@ -228,6 +242,7 @@ export default function CheckoutContent() {
                       </label>
                       <input
                         id="city"
+                        name="city"
                         type="text"
                         className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink focus:border-ink focus:outline-none"
                       />
@@ -238,6 +253,7 @@ export default function CheckoutContent() {
                       </label>
                       <input
                         id="state"
+                        name="state"
                         type="text"
                         className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink focus:border-ink focus:outline-none"
                       />
@@ -250,6 +266,7 @@ export default function CheckoutContent() {
                     </label>
                     <input
                       id="phone"
+                      name="phone"
                       type="text"
                       defaultValue="+971 •• ••• ••••"
                       className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink focus:border-ink focus:outline-none"
@@ -280,6 +297,7 @@ export default function CheckoutContent() {
                     </label>
                     <textarea
                       id="notes"
+                      name="notes"
                       rows={4}
                       placeholder="Notes about your order, e.g. special notes for delivery."
                       className="mt-2 w-full resize-none border border-ink/20 bg-white px-4 py-3 text-sm text-ink placeholder:text-ink/40 focus:border-ink focus:outline-none"

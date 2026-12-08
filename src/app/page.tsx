@@ -12,6 +12,8 @@ import TestimonialsSection from "@/components/TestimonialsSection";
 import NewsletterSection from "@/components/NewsletterSection";
 import Footer from "@/components/Footer";
 
+export const instant = false;
+
 export default function Home() {
   return (
     <div className="flex min-h-full flex-col bg-cream">

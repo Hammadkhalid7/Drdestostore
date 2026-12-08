@@ -4,6 +4,8 @@ import Footer from "@/components/Footer";
 import ProductCatalogGrid from "@/components/ProductCatalogGrid";
 import Reveal from "@/components/Reveal";
 import { getProductsByBrand } from "@/data/products";
+import { getAllProducts } from "@/lib/products";
+import type { Product } from "@/components/ProductCard";
 
 export const PAGE_SIZE = 16;
 
@@ -23,8 +25,16 @@ export function isValidBrandPage(brandSlug: string, page: number) {
   return Number.isInteger(page) && page >= 1 && page <= getBrandTotalPages(brandSlug);
 }
 
-export default function BrandContent({ brandSlug, page, basePath, displayName }: BrandContentProps) {
-  const allProducts = getProductsByBrand(brandSlug);
+// Mirrors getProductsByBrand() in src/data/products.ts, applied to the
+// MongoDB-backed catalog instead of the static one.
+function filterProductsByBrand(products: Product[], brandSlug: string) {
+  const normalized = brandSlug.toLowerCase().replace(/-/g, " ");
+  return products.filter((p) => p.brand?.toLowerCase() === normalized);
+}
+
+export default async function BrandContent({ brandSlug, page, basePath, displayName }: BrandContentProps) {
+  const products = await getAllProducts();
+  const allProducts = filterProductsByBrand(products, brandSlug);
 
   return (
     <div className="flex min-h-full flex-col bg-cream">

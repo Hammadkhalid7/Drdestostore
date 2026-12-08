@@ -6,7 +6,13 @@ export const ORDER_CONFIRMATION_STORAGE_KEY = "dr-desta-order-confirmation";
 export type OrderReviewData = {
   customerName: string;
   email: string;
+  phone: string;
   country: string;
+  street: string;
+  apartment: string;
+  city: string;
+  state: string;
+  notes: string;
   paymentLabel: string;
   items: CartItem[];
   subtotal: number;

@@ -4,7 +4,15 @@ import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Search, X } from "lucide-react";
-import { PRODUCTS } from "@/data/products";
+
+type SearchProduct = {
+  href: string;
+  name: string;
+  brand: string;
+  description: string;
+  price: string;
+  image: string;
+};
 
 export default function SearchOverlay({
   open,
@@ -14,6 +22,9 @@ export default function SearchOverlay({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const [products, setProducts] = useState<SearchProduct[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const loading = open && !loaded;
 
   useEffect(() => {
     if (!open) return;
@@ -33,16 +44,39 @@ export default function SearchOverlay({
     if (!open) setQuery("");
   }, [open]);
 
+  useEffect(() => {
+    if (!open || loaded) return;
+    let cancelled = false;
+    fetch("/api/search-products")
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.ok) setProducts(data.products);
+      })
+      .catch(() => {
+        // Swallow errors: the overlay falls back to "no results" below.
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, loaded]);
+
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    return PRODUCTS.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q)
-    ).slice(0, 8);
-  }, [query]);
+    return products
+      .filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.brand.toLowerCase().includes(q) ||
+          p.description.toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [query, products]);
 
   if (!open) return null;
 
@@ -78,7 +112,9 @@ export default function SearchOverlay({
         </div>
 
         <div className="max-h-[60vh] overflow-y-auto px-2 py-2">
-          {query.trim() === "" ? (
+          {query.trim() !== "" && loading ? (
+            <p className="px-4 py-8 text-center text-sm text-ink/50">Searching...</p>
+          ) : query.trim() === "" ? (
             <p className="px-4 py-8 text-center text-sm text-ink/50">
               Start typing to search our full catalog.
             </p>

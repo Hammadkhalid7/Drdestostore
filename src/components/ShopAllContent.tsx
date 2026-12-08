@@ -5,6 +5,7 @@ import Footer from "@/components/Footer";
 import ProductCatalogGrid from "@/components/ProductCatalogGrid";
 import Reveal from "@/components/Reveal";
 import { PRODUCTS } from "@/data/products";
+import { getAllProducts } from "@/lib/products";
 
 const CATEGORY_TABS = [
   { label: "All Skincare", href: "/category/skincare" },
@@ -24,7 +25,9 @@ export function isValidPage(page: number) {
   return Number.isInteger(page) && page >= 1 && page <= getTotalPages();
 }
 
-export default function ShopAllContent({ page }: { page: number }) {
+export default async function ShopAllContent({ page }: { page: number }) {
+  const products = await getAllProducts();
+
   return (
     <div className="flex min-h-full flex-col bg-cream">
       <Navbar />
@@ -81,7 +84,7 @@ export default function ShopAllContent({ page }: { page: number }) {
 
         <div className="mx-auto max-w-[1800px] px-6 pb-16 sm:px-10">
           <ProductCatalogGrid
-            allProducts={PRODUCTS}
+            allProducts={products}
             page={page}
             pageSize={PAGE_SIZE}
             basePath="/shop"

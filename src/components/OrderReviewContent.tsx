@@ -27,7 +27,13 @@ const FALLBACK_ITEMS: CartItem[] = [
 const DEFAULT_DATA: OrderReviewData = {
   customerName: "Amina Hassan",
   email: "amina@example.com",
+  phone: "",
   country: "United Arab Emirates",
+  street: "",
+  apartment: "",
+  city: "",
+  state: "",
+  notes: "",
   paymentLabel: "Credit / Debit Cards",
   items: FALLBACK_ITEMS,
   subtotal: 50,
@@ -48,6 +54,8 @@ function formatAmount(n: number): string {
 export default function OrderReviewContent() {
   const router = useRouter();
   const [data, setData] = useState<OrderReviewData>(DEFAULT_DATA);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     try {
@@ -61,11 +69,30 @@ export default function OrderReviewContent() {
   const totalQty = data.items.reduce((sum, item) => sum + item.qty, 0);
   const firstItemName = data.items[0]?.name ?? "";
 
-  const handlePlaceOrder = () => {
+  const handlePlaceOrder = async () => {
+    setSubmitting(true);
+    setError("");
+
+    let orderNumber = generateOrderNumber();
+    try {
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw new Error("Order could not be placed.");
+      const json = await res.json();
+      orderNumber = json.order.id;
+    } catch {
+      setError("We couldn't place your order. Please try again.");
+      setSubmitting(false);
+      return;
+    }
+
     try {
       sessionStorage.setItem(
         ORDER_CONFIRMATION_STORAGE_KEY,
-        JSON.stringify({ ...data, orderNumber: generateOrderNumber() })
+        JSON.stringify({ ...data, orderNumber })
       );
     } catch {
       // ignore storage errors
@@ -147,17 +174,18 @@ export default function OrderReviewContent() {
               <div className="border-t border-ink/10 pt-8">
                 <p className="text-xs leading-relaxed text-ink/40">
                   By placing your order, you agree to the Terms &amp; Conditions.
-                  <br />
-                  Prototype only — no order or payment will be processed.
                 </p>
               </div>
+
+              {error && <p className="text-sm text-red-600">{error}</p>}
 
               <button
                 type="button"
                 onClick={handlePlaceOrder}
-                className="w-full bg-ink py-4 text-xs font-semibold tracking-[0.2em] text-cream transition-opacity hover:opacity-80"
+                disabled={submitting}
+                className="w-full bg-ink py-4 text-xs font-semibold tracking-[0.2em] text-cream transition-opacity hover:opacity-80 disabled:opacity-50"
               >
-                PLACE ORDER
+                {submitting ? "PLACING ORDER..." : "PLACE ORDER"}
               </button>
             </div>
 

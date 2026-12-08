@@ -1,17 +1,16 @@
 import { notFound } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-import { PRODUCTS } from "@/data/products";
+import { getAllProducts, getProductBySlug } from "@/lib/products";
+import type { AdminProduct } from "@/lib/productFormat";
 import ProductDetailView from "./ProductDetailView";
 
-function getProductBySlug(slug: string) {
-  return PRODUCTS.find((p) => p.href === `/product/${slug}`) ?? null;
-}
-
-function getRelatedProducts(slug: string) {
-  const product = getProductBySlug(slug);
-  const others = PRODUCTS.filter((p) => p.href !== `/product/${slug}`);
-  if (!product) return others.slice(0, 4);
+function getRelatedProducts(
+  allProducts: AdminProduct[],
+  product: AdminProduct,
+  slug: string
+) {
+  const others = allProducts.filter((p) => p.href !== `/product/${slug}`);
 
   const related = others.filter((p) =>
     p.categories?.some((c) => product.categories?.includes(c))
@@ -24,22 +23,17 @@ function getRelatedProducts(slug: string) {
 
 export const instant = false;
 
-export function generateStaticParams() {
-  return PRODUCTS.map((p) => ({
-    slug: p.href.replace("/product/", ""),
-  }));
-}
-
 export default async function ProductPage({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const product = getProductBySlug(slug);
+  const product = await getProductBySlug(slug);
   if (!product) notFound();
 
-  const related = getRelatedProducts(slug);
+  const allProducts = await getAllProducts();
+  const related = getRelatedProducts(allProducts, product, slug);
 
   return (
     <div className="flex min-h-full flex-col bg-white">

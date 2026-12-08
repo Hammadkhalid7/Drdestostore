@@ -36,6 +36,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# admin product store (file-backed placeholder until MongoDB is connected)
+/data/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

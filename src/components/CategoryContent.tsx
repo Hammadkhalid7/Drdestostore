@@ -6,6 +6,7 @@ import Footer from "@/components/Footer";
 import ProductCard, { type Product } from "@/components/ProductCard";
 import Reveal from "@/components/Reveal";
 import { getProductsByCategory } from "@/data/products";
+import { getAllProducts } from "@/lib/products";
 
 export const PAGE_SIZE = 16;
 
@@ -34,6 +35,13 @@ type CategoryContentProps = {
   orderedHrefs?: string[];
 };
 
+// Mirrors getProductsByCategory() in src/data/products.ts, applied to the
+// MongoDB-backed catalog instead of the static one.
+function filterProductsByCategory(products: Product[], category: string) {
+  if (category === "offers") return products.filter((p) => p.oldPrice != null);
+  return products.filter((p) => p.categories?.includes(category));
+}
+
 function orderProducts(products: Product[], orderedHrefs?: string[]) {
   if (!orderedHrefs || orderedHrefs.length === 0) return products;
   const byHref = new Map(products.map((p) => [p.href, p] as const));
@@ -57,7 +65,7 @@ export function isValidCategoryPage(category: string, page: number) {
   return Number.isInteger(page) && page >= 1 && page <= getCategoryTotalPages(category);
 }
 
-export default function CategoryContent({
+export default async function CategoryContent({
   category,
   page,
   basePath,
@@ -73,7 +81,8 @@ export default function CategoryContent({
   exploreLabel,
   orderedHrefs,
 }: CategoryContentProps) {
-  const allProducts = orderProducts(getProductsByCategory(category), orderedHrefs);
+  const products = await getAllProducts();
+  const allProducts = orderProducts(filterProductsByCategory(products, category), orderedHrefs);
   const totalPages = Math.max(1, Math.ceil(allProducts.length / PAGE_SIZE));
   const start = (page - 1) * PAGE_SIZE;
   const pageProducts = allProducts.slice(start, start + PAGE_SIZE);
