@@ -1,4 +1,5 @@
 import type { OrderReviewData } from "@/lib/orderReview";
+import { isKnownPaymentLabel } from "@/lib/paymentMethods";
 
 export const ORDER_STATUSES = [
   "pending",
@@ -18,61 +19,150 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   cancelled: "Cancelled",
 };
 
+// Payment status is intentionally separate from the fulfillment OrderStatus
+// above. It's additive: existing orders saved before this field existed
+// simply don't have it (see PAYMENT_STATUS_LABELS' handling of `undefined`
+// in the admin UI), and nothing here changes how OrderStatus works.
+export const PAYMENT_STATUSES = [
+  "awaiting_payment",
+  "paid",
+  "payment_failed",
+  "expired",
+  "session_creation_failed",
+  "cod",
+  "bank_transfer_pending",
+  "check_pending",
+] as const;
+
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
+  awaiting_payment: "Awaiting payment",
+  paid: "Paid",
+  payment_failed: "Payment failed",
+  expired: "Payment session expired",
+  session_creation_failed: "Payment could not be started",
+  cod: "Cash on delivery",
+  bank_transfer_pending: "Awaiting bank transfer",
+  check_pending: "Awaiting check",
+};
+
 export type Order = OrderReviewData & {
   id: string;
   status: OrderStatus;
   createdAt: string;
   updatedAt: string;
+  paymentStatus?: PaymentStatus;
+  stripeSessionId?: string;
+  stripePaymentIntentId?: string;
 };
 
 export function isOrderStatus(value: unknown): value is OrderStatus {
   return typeof value === "string" && (ORDER_STATUSES as readonly string[]).includes(value);
 }
 
-export function parseOrderInput(body: unknown): OrderReviewData | null {
-  if (typeof body !== "object" || body === null) return null;
+// Checkout request shape the server will actually trust: customer/address
+// fields plus {href, qty} pairs. Prices, line totals, subtotal, fee and
+// total are never read from the request — the API route recalculates all
+// of them from MongoDB product data (see src/app/api/orders/route.ts).
+export type CheckoutItemInput = { href: string; qty: number };
+
+export type CheckoutInput = {
+  customerName: string;
+  email: string;
+  phone: string;
+  country: string;
+  street: string;
+  apartment: string;
+  city: string;
+  state: string;
+  notes: string;
+  paymentLabel: string;
+  items: CheckoutItemInput[];
+};
+
+export type CheckoutParseResult =
+  | { ok: true; value: CheckoutInput }
+  | { ok: false; error: string };
+
+const MAX_NOTES_LENGTH = 1000;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const TWO_WORDS_RE = /\S+\s+\S+/;
+
+export function parseCheckoutInput(body: unknown): CheckoutParseResult {
+  if (typeof body !== "object" || body === null) {
+    return { ok: false, error: "Invalid request body." };
+  }
   const b = body as Record<string, unknown>;
 
-  if (typeof b.customerName !== "string" || !b.customerName.trim()) return null;
-  if (typeof b.email !== "string" || !b.email.trim()) return null;
-  if (!Array.isArray(b.items) || b.items.length === 0) return null;
+  const customerName = typeof b.customerName === "string" ? b.customerName.trim() : "";
+  if (!customerName || !TWO_WORDS_RE.test(customerName)) {
+    return { ok: false, error: "First and last name are required." };
+  }
 
-  const items = b.items.filter(
-    (item): item is OrderReviewData["items"][number] =>
-      typeof item === "object" &&
-      item !== null &&
-      typeof (item as Record<string, unknown>).href === "string" &&
-      typeof (item as Record<string, unknown>).name === "string" &&
-      typeof (item as Record<string, unknown>).price === "string" &&
-      typeof (item as Record<string, unknown>).qty === "number"
-  );
-  if (items.length === 0) return null;
+  const email = typeof b.email === "string" ? b.email.trim() : "";
+  if (!email || !EMAIL_RE.test(email)) {
+    return { ok: false, error: "A valid email address is required." };
+  }
 
-  const subtotal = Number(b.subtotal);
-  const fee = Number(b.fee);
-  const total = Number(b.total);
-  if (!Number.isFinite(subtotal) || !Number.isFinite(fee) || !Number.isFinite(total)) {
-    return null;
+  const phone = typeof b.phone === "string" ? b.phone.trim() : "";
+  if (!phone) {
+    return { ok: false, error: "A phone number is required." };
   }
 
   const str = (key: string): string =>
     typeof b[key] === "string" ? (b[key] as string).trim() : "";
 
+  const notes = str("notes");
+  if (notes.length > MAX_NOTES_LENGTH) {
+    return { ok: false, error: "Order notes are too long." };
+  }
+
+  const paymentLabel = str("paymentLabel");
+  if (!isKnownPaymentLabel(paymentLabel)) {
+    return { ok: false, error: "Invalid payment method." };
+  }
+
+  if (!Array.isArray(b.items) || b.items.length === 0) {
+    return { ok: false, error: "Order must include at least one item." };
+  }
+
+  const items: CheckoutItemInput[] = [];
+  for (const raw of b.items) {
+    if (typeof raw !== "object" || raw === null) {
+      return { ok: false, error: "Invalid item in order." };
+    }
+    const item = raw as Record<string, unknown>;
+    const href = typeof item.href === "string" ? item.href.trim() : "";
+    if (!href.startsWith("/product/")) {
+      return { ok: false, error: "Invalid product reference." };
+    }
+    const qty = item.qty;
+    if (typeof qty !== "number" || !Number.isInteger(qty) || qty <= 0) {
+      return { ok: false, error: "Invalid item quantity." };
+    }
+    items.push({ href, qty });
+  }
+
+  const mergedQtyByHref = new Map<string, number>();
+  for (const item of items) {
+    mergedQtyByHref.set(item.href, (mergedQtyByHref.get(item.href) ?? 0) + item.qty);
+  }
+
   return {
-    customerName: b.customerName.trim(),
-    email: b.email.trim(),
-    phone: str("phone"),
-    country: str("country") || "United Arab Emirates",
-    street: str("street"),
-    apartment: str("apartment"),
-    city: str("city"),
-    state: str("state"),
-    notes: str("notes"),
-    paymentLabel: str("paymentLabel") || "Not specified",
-    items,
-    subtotal,
-    fee,
-    feeLabel: str("feeLabel"),
-    total,
+    ok: true,
+    value: {
+      customerName,
+      email,
+      phone,
+      country: str("country") || "United Arab Emirates",
+      street: str("street"),
+      apartment: str("apartment"),
+      city: str("city"),
+      state: str("state"),
+      notes,
+      paymentLabel,
+      items: Array.from(mergedQtyByHref.entries()).map(([href, qty]) => ({ href, qty })),
+    },
   };
 }

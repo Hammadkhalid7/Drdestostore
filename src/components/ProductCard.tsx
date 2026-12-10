@@ -14,6 +14,7 @@ export type Product = {
   image: string;
   href: string;
   available?: boolean;
+  stock?: number;
   categories?: string[];
 };
 
@@ -24,6 +25,8 @@ type ProductCardProps = {
 
 export default function ProductCard({ product, delay = 0 }: ProductCardProps) {
   const available = product.available ?? true;
+  const outOfStock = !available || (typeof product.stock === "number" && product.stock <= 0);
+  const canPurchase = !outOfStock;
   const { addItem } = useCart();
 
   return (
@@ -55,18 +58,20 @@ export default function ProductCard({ product, delay = 0 }: ProductCardProps) {
         </Link>
         <p className="mt-2 line-clamp-1 text-sm text-ink/50 sm:mt-6">{product.description}</p>
 
-        {available ? (
+        {canPurchase ? (
           <div className="mt-1.5 flex items-center gap-3">
             <span className="text-sm font-semibold text-ink">{product.price}</span>
             <span className="text-sm text-ink/35 line-through">{product.oldPrice}</span>
           </div>
         ) : (
           <div className="mt-1.5">
-            <span className="text-sm text-ink/40">Currently unavailable</span>
+            <span className="text-xs font-semibold tracking-[0.15em] text-red-700/80">
+              OUT OF STOCK
+            </span>
           </div>
         )}
 
-        {available ? (
+        {canPurchase ? (
           <button
             type="button"
             onClick={(e) => {
@@ -80,7 +85,8 @@ export default function ProductCard({ product, delay = 0 }: ProductCardProps) {
                   price: product.price,
                   image: product.image,
                 },
-                1
+                1,
+                typeof product.stock === "number" ? { stock: product.stock, available } : undefined
               );
             }}
             className="mt-1.5 w-full border border-ink py-2.5 text-[11px] font-semibold tracking-[0.15em] text-ink transition-colors hover:bg-ink hover:text-cream"

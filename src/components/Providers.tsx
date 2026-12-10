@@ -4,7 +4,7 @@ import { CartProvider, useCart } from "@/context/CartContext";
 import AddedToBagDrawer from "@/components/AddedToBagDrawer";
 
 function GlobalBagDrawer() {
-  const { drawerOpen, closeDrawer, activeItem, updateQty } = useCart();
+  const { drawerOpen, closeDrawer, activeItem, updateQty, getMaxQty } = useCart();
 
   if (!activeItem) return null;
 
@@ -20,6 +20,7 @@ function GlobalBagDrawer() {
       }}
       qty={activeItem.qty}
       onQtyChange={(qty) => updateQty(activeItem.href, qty)}
+      maxQty={getMaxQty(activeItem.href)}
     />
   );
 }

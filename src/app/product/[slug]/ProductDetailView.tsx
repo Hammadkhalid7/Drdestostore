@@ -8,6 +8,7 @@ import Reveal from "@/components/Reveal";
 import ProductCard from "@/components/ProductCard";
 import ProductReviewsSection from "@/components/ProductReviewsSection";
 import type { Product } from "@/components/ProductCard";
+import type { AdminProduct } from "@/lib/productFormat";
 import { PRODUCT_DETAILS } from "@/data/productDetails";
 import { useCart } from "@/context/CartContext";
 
@@ -78,11 +79,21 @@ export default function ProductDetailView({
   product,
   relatedProducts,
 }: {
-  product: Product;
+  product: AdminProduct;
   relatedProducts: Product[];
 }) {
-  const [qty, setQty] = useState(1);
+  const available = product.available ?? true;
+  const stock = product.stock;
+  const canPurchase = available && stock > 0;
+  const availabilityLabel = !available
+    ? "Unavailable"
+    : stock <= 0
+      ? "Out of stock"
+      : "In stock";
+
+  const [qty, setQty] = useState(() => (canPurchase ? 1 : 0));
   const { addItem } = useCart();
+  const [cartMessage, setCartMessage] = useState<string | null>(null);
   const detailItems = getDetailItems(product);
   const [detailImage, setDetailImage] = useState(() => getDetailImage(product.image));
 
@@ -147,15 +158,16 @@ export default function ProductDetailView({
               )}
             </div>
 
-            <p className="mt-1 text-xs text-ink/50">In stock</p>
+            <p className="mt-1 text-xs text-ink/50">{availabilityLabel}</p>
 
             {/* Qty + Add to cart */}
             <div className="mt-6 flex gap-3">
               <div className="flex items-center border border-ink/20">
                 <button
                   type="button"
-                  onClick={() => setQty(Math.max(1, qty - 1))}
-                  className="px-3 py-3 text-ink/50 transition-colors hover:text-ink"
+                  onClick={() => setQty((q) => Math.max(1, q - 1))}
+                  disabled={!canPurchase}
+                  className="px-3 py-3 text-ink/50 transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-ink/50"
                   aria-label="Decrease quantity"
                 >
                   <Minus size={14} />
@@ -163,8 +175,9 @@ export default function ProductDetailView({
                 <span className="w-10 text-center text-sm text-ink">{qty}</span>
                 <button
                   type="button"
-                  onClick={() => setQty(qty + 1)}
-                  className="px-3 py-3 text-ink/50 transition-colors hover:text-ink"
+                  onClick={() => setQty((q) => Math.min(stock, q + 1))}
+                  disabled={!canPurchase || qty >= stock}
+                  className="px-3 py-3 text-ink/50 transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-ink/50"
                   aria-label="Increase quantity"
                 >
                   <Plus size={14} />
@@ -172,8 +185,9 @@ export default function ProductDetailView({
               </div>
               <button
                 type="button"
-                onClick={() =>
-                  addItem(
+                onClick={() => {
+                  if (!canPurchase) return;
+                  const result = addItem(
                     {
                       href: product.href,
                       name: product.name,
@@ -181,14 +195,20 @@ export default function ProductDetailView({
                       price: product.price,
                       image: product.image,
                     },
-                    qty
-                  )
-                }
-                className="flex-1 bg-ink py-3 text-xs font-semibold tracking-[0.2em] text-cream transition-opacity hover:opacity-80"
+                    Math.min(qty, stock),
+                    { stock, available }
+                  );
+                  setCartMessage(result.message ?? null);
+                }}
+                disabled={!canPurchase}
+                className="flex-1 bg-ink py-3 text-xs font-semibold tracking-[0.2em] text-cream transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:bg-ink/30 disabled:hover:opacity-100"
               >
-                ADD TO CART
+                {canPurchase ? "ADD TO CART" : availabilityLabel.toUpperCase()}
               </button>
             </div>
+            {cartMessage && (
+              <p className="mt-3 text-xs text-red-700/80">{cartMessage}</p>
+            )}
 
             <div className="mt-6 space-y-1 border-t border-ink/10 pt-6 text-xs text-ink/40">
               <p>Delivery charges are confirmed after your address is entered.</p>

@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import { Check } from "lucide-react";
+import { Check, Clock, AlertTriangle } from "lucide-react";
 import Footer from "@/components/Footer";
 import type { CartItem } from "@/context/CartContext";
 import {
@@ -11,6 +12,8 @@ import {
   generateOrderNumber,
   type OrderConfirmationData,
 } from "@/lib/orderReview";
+
+type PaymentStatusInfo = { paymentStatus: string | null } | null;
 
 const FALLBACK_ITEMS: CartItem[] = [
   {
@@ -52,19 +55,71 @@ function formatAmount(n: number): string {
 }
 
 export default function OrderConfirmationContent() {
+  const searchParams = useSearchParams();
   const [data, setData] = useState<OrderConfirmationData>(DEFAULT_DATA);
+  const [hasStoredData, setHasStoredData] = useState(false);
+  const [paymentInfo, setPaymentInfo] = useState<PaymentStatusInfo>(null);
 
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(ORDER_CONFIRMATION_STORAGE_KEY);
-      if (raw) setData(JSON.parse(raw));
+      if (raw) {
+        setData(JSON.parse(raw));
+        setHasStoredData(true);
+      }
     } catch {
       // ignore corrupt storage, keep defaults
     }
   }, []);
 
+  // Payment status is never trusted from the URL — Stripe's success_url only
+  // carries the order id as a lookup key. The actual status always comes
+  // from a fresh server/database read, and the endpoint itself now requires
+  // the order's email as a second factor (Stage 11E security fix) — never a
+  // hardcoded fallback. That email is only known here when this page was
+  // reached via the normal checkout flow's own sessionStorage; a return from
+  // Stripe only carries `orderId` in the URL, with no email available, so
+  // the status lookup is skipped rather than guessed.
+  useEffect(() => {
+    const orderId = (hasStoredData && data.orderNumber) || searchParams.get("orderId");
+    const email = hasStoredData ? data.email : "";
+    if (!orderId || !email) return;
+
+    let cancelled = false;
+    fetch(`/api/orders/${orderId}/status?email=${encodeURIComponent(email)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled) setPaymentInfo(json);
+      })
+      .catch(() => {
+        if (!cancelled) setPaymentInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasStoredData]);
+
   const totalQty = data.items.reduce((sum, item) => sum + item.qty, 0);
   const firstItemName = data.items[0]?.name ?? "";
+
+  const paymentStatus = paymentInfo?.paymentStatus ?? null;
+  const paymentBanner =
+    paymentStatus === "paid"
+      ? { Icon: Check, text: "Payment confirmed.", className: "text-gold" }
+      : paymentStatus === "awaiting_payment"
+        ? {
+            Icon: Clock,
+            text: "Payment pending — we'll update you once it's confirmed.",
+            className: "text-ink/60",
+          }
+        : paymentStatus === "payment_failed" || paymentStatus === "expired"
+          ? {
+              Icon: AlertTriangle,
+              text: "Payment was not completed. Please contact us or try again.",
+              className: "text-red-600",
+            }
+          : null;
 
   return (
     <div className="flex min-h-full flex-col bg-cream">
@@ -122,6 +177,13 @@ export default function OrderConfirmationContent() {
                 shortly.
               </p>
 
+              {paymentBanner && (
+                <div className={`mt-4 flex items-center gap-2 text-sm ${paymentBanner.className}`}>
+                  <paymentBanner.Icon size={15} strokeWidth={2} />
+                  {paymentBanner.text}
+                </div>
+              )}
+
               <div className="mt-8 flex flex-col gap-4 sm:flex-row">
                 <Link
                   href="/shop"
@@ -130,7 +192,7 @@ export default function OrderConfirmationContent() {
                   CONTINUE SHOPPING
                 </Link>
                 <Link
-                  href="/track-order"
+                  href={`/track-order?orderId=${encodeURIComponent(data.orderNumber)}`}
                   className="flex items-center justify-center border border-ink px-8 py-4 text-xs font-semibold tracking-[0.2em] text-ink transition-colors hover:bg-ink hover:text-cream"
                 >
                   TRACK ORDER

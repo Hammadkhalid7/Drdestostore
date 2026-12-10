@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import { ArrowLeft } from "lucide-react";
 import { notFound } from "next/navigation";
 import { getProductById } from "@/lib/productsStore";
@@ -23,6 +24,9 @@ export default function EditProductPage({
 }
 
 async function EditProductForm({ params }: { params: Promise<{ id: string }> }) {
+  // See admin/page.tsx — connection() opts this request-time MongoDB read
+  // out of prerendering (instant = false alone does not clear this error).
+  await connection();
   const { id } = await params;
   const product = await getProductById(id);
   if (!product) notFound();

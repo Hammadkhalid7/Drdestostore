@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { connection } from "next/server";
 import { ChevronDown } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
@@ -7,6 +8,7 @@ import ProductCard, { type Product } from "@/components/ProductCard";
 import Reveal from "@/components/Reveal";
 import { getProductsByCategory } from "@/data/products";
 import { getAllProducts } from "@/lib/products";
+import { buildBreadcrumbJsonLd } from "@/lib/seo";
 
 export const PAGE_SIZE = 16;
 
@@ -81,6 +83,9 @@ export default async function CategoryContent({
   exploreLabel,
   orderedHrefs,
 }: CategoryContentProps) {
+  // See components/NewArrivalsSection.tsx — connection() opts this
+  // request-time MongoDB read out of prerendering.
+  await connection();
   const products = await getAllProducts();
   const allProducts = orderProducts(filterProductsByCategory(products, category), orderedHrefs);
   const totalPages = Math.max(1, Math.ceil(allProducts.length / PAGE_SIZE));
@@ -88,9 +93,18 @@ export default async function CategoryContent({
   const pageProducts = allProducts.slice(start, start + PAGE_SIZE);
   const rangeStart = allProducts.length === 0 ? 0 : start + 1;
   const rangeEnd = Math.min(start + PAGE_SIZE, allProducts.length);
+  const breadcrumbJsonLd = buildBreadcrumbJsonLd([
+    { name: "Home", path: "/" },
+    { name: "Shop", path: "/shop" },
+    { name: breadcrumbLabel, path: basePath },
+  ]);
 
   return (
     <div className="flex min-h-full flex-col bg-cream">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+      />
       <Navbar />
       <main className="flex-1">
         <div className="mx-auto max-w-[1800px] px-6 pt-6 sm:px-10">

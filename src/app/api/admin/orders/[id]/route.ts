@@ -17,7 +17,7 @@ export async function GET(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const { id } = await params;
-  const order = getOrderById(id);
+  const order = await getOrderById(id);
   if (!order) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
@@ -39,7 +39,7 @@ export async function PATCH(
     return NextResponse.json({ error: "Invalid status." }, { status: 400 });
   }
 
-  const order = updateOrderStatus(id, status);
+  const order = await updateOrderStatus(id, status);
   if (!order) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }

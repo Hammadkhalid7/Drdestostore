@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Heart, Minus, Plus, ShoppingBag } from "lucide-react";
@@ -19,12 +19,20 @@ function formatAmount(n: number): string {
 }
 
 export default function CartContent() {
-  const { items, updateQty, removeItem } = useCart();
+  const { items, updateQty, removeItem, getMaxQty, notices, refreshStock } = useCart();
   const [coupon, setCoupon] = useState("");
   const [couponError, setCouponError] = useState<string | null>(null);
 
+  useEffect(() => {
+    refreshStock();
+  }, [refreshStock]);
+
+  // A line is blocked when its product is unavailable / out of stock.
+  const isBlocked = (href: string) => getMaxQty(href) === 0;
+  const hasBlockedItems = items.some((item) => isBlocked(item.href));
+
   const subtotal = items.reduce(
-    (sum, item) => sum + parsePrice(item.price) * item.qty,
+    (sum, item) => (isBlocked(item.href) ? sum : sum + parsePrice(item.price) * item.qty),
     0
   );
 
@@ -90,27 +98,51 @@ export default function CartContent() {
                       </Link>
                       <p className="mt-2 text-sm text-ink sm:mt-3 sm:text-base">{item.price}</p>
 
-                      <div className="mt-3 flex w-fit items-center border border-ink/20 sm:mt-4">
-                        <button
-                          type="button"
-                          onClick={() => updateQty(item.href, item.qty - 1)}
-                          className="px-2 py-1.5 text-ink/50 transition-colors hover:text-ink sm:px-2.5 sm:py-2"
-                          aria-label="Decrease quantity"
-                        >
-                          <Minus size={12} className="sm:hidden" />
-                          <Minus size={12} className="hidden sm:block" />
-                        </button>
-                        <span className="w-7 text-center text-xs text-ink sm:w-8 sm:text-sm">{item.qty}</span>
-                        <button
-                          type="button"
-                          onClick={() => updateQty(item.href, item.qty + 1)}
-                          className="px-2 py-1.5 text-ink/50 transition-colors hover:text-ink sm:px-2.5 sm:py-2"
-                          aria-label="Increase quantity"
-                        >
-                          <Plus size={12} className="sm:hidden" />
-                          <Plus size={12} className="hidden sm:block" />
-                        </button>
-                      </div>
+                      {(() => {
+                        const max = getMaxQty(item.href);
+                        const blocked = max === 0;
+                        const atMax = max !== undefined && item.qty >= max;
+                        const btn =
+                          "px-2 py-1.5 text-ink/50 transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-ink/50 sm:px-2.5 sm:py-2";
+                        return (
+                          <>
+                            <div className="mt-3 flex w-fit items-center border border-ink/20 sm:mt-4">
+                              <button
+                                type="button"
+                                onClick={() => updateQty(item.href, item.qty - 1)}
+                                disabled={blocked || item.qty <= 1}
+                                className={btn}
+                                aria-label="Decrease quantity"
+                              >
+                                <Minus size={12} className="sm:hidden" />
+                                <Minus size={12} className="hidden sm:block" />
+                              </button>
+                              <span className="w-7 text-center text-xs text-ink sm:w-8 sm:text-sm">{item.qty}</span>
+                              <button
+                                type="button"
+                                onClick={() => updateQty(item.href, item.qty + 1)}
+                                disabled={blocked || atMax}
+                                className={btn}
+                                aria-label="Increase quantity"
+                              >
+                                <Plus size={12} className="sm:hidden" />
+                                <Plus size={12} className="hidden sm:block" />
+                              </button>
+                            </div>
+                            {blocked ? (
+                              <p className="mt-2 text-xs text-red-700/80">
+                                This product is currently unavailable. Remove it to continue to checkout.
+                              </p>
+                            ) : notices[item.href] ? (
+                              <p className="mt-2 text-xs text-red-700/80">{notices[item.href]}</p>
+                            ) : atMax ? (
+                              <p className="mt-2 text-xs text-ink/50">
+                                Maximum available quantity ({max}) selected.
+                              </p>
+                            ) : null}
+                          </>
+                        );
+                      })()}
 
                       <div className="mt-3 flex items-center gap-4 sm:mt-4 sm:gap-5">
                         <button
@@ -208,12 +240,26 @@ export default function CartContent() {
                   </button>
                 </div>
 
-                <Link
-                  href="/checkout"
-                  className="mt-8 flex w-full items-center justify-center bg-ink py-4 text-xs font-semibold tracking-[0.2em] text-cream transition-opacity hover:opacity-80"
-                >
-                  PROCEED TO CHECKOUT
-                </Link>
+                {hasBlockedItems ? (
+                  <>
+                    <span
+                      aria-disabled="true"
+                      className="mt-8 flex w-full cursor-not-allowed items-center justify-center bg-ink/30 py-4 text-xs font-semibold tracking-[0.2em] text-cream"
+                    >
+                      PROCEED TO CHECKOUT
+                    </span>
+                    <p className="mt-3 text-xs text-red-700/80">
+                      Remove unavailable items to continue to checkout.
+                    </p>
+                  </>
+                ) : (
+                  <Link
+                    href="/checkout"
+                    className="mt-8 flex w-full items-center justify-center bg-ink py-4 text-xs font-semibold tracking-[0.2em] text-cream transition-opacity hover:opacity-80"
+                  >
+                    PROCEED TO CHECKOUT
+                  </Link>
+                )}
                 <p className="mt-4 text-xs leading-relaxed text-ink/40">
                   Prototype note: checkout previews the CeraVe cleanser sample order.
                 </p>

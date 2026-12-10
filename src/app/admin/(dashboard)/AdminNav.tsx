@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Package, ClipboardList, type LucideIcon } from "lucide-react";
+import { LayoutDashboard, Package, ClipboardList, Mail, type LucideIcon } from "lucide-react";
 
 export const NAV_ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
   { href: "/admin/products", label: "Products", icon: Package },
   { href: "/admin/orders", label: "Orders", icon: ClipboardList },
+  { href: "/admin/enquiries", label: "Enquiries", icon: Mail },
 ];
 
 export default function AdminNav({ onNavigate }: { onNavigate: () => void }) {

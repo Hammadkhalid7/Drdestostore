@@ -80,8 +80,18 @@ export default function OrderReviewContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error("Order could not be placed.");
-      const json = await res.json();
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json) {
+        throw new Error(json?.error || "Order could not be placed.");
+      }
+
+      if (json.checkoutUrl) {
+        // Card payment: hand off to Stripe's hosted checkout page. Leave
+        // `submitting` true — the browser is navigating away.
+        window.location.href = json.checkoutUrl;
+        return;
+      }
+
       orderNumber = json.order.id;
     } catch {
       setError("We couldn't place your order. Please try again.");

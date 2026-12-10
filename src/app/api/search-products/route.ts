@@ -16,6 +16,8 @@ export async function GET() {
         description: p.description,
         price: p.price,
         image: p.image,
+        available: p.available ?? true,
+        stock: p.stock,
       })),
     });
   } catch {

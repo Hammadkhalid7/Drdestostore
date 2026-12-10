@@ -7,8 +7,10 @@ import { ArrowLeft, Mail, Phone, MapPin, CreditCard, FileText, type LucideIcon }
 import {
   ORDER_STATUSES,
   ORDER_STATUS_LABELS,
+  PAYMENT_STATUS_LABELS,
   type Order,
   type OrderStatus,
+  type PaymentStatus,
 } from "@/lib/orderFormat";
 import { BTN_PRIMARY, CARD, INPUT, TABLE_HEAD, TABLE_CELL } from "../../adminUi";
 
@@ -18,6 +20,17 @@ const TAG_STYLES: Record<OrderStatus, string> = {
   shipped: "bg-[#f1ecfa] text-[#6b50a0]",
   delivered: "bg-[#eef4ec] text-[#5c7653]",
   cancelled: "bg-[#faeded] text-[#a34b4b]",
+};
+
+const PAYMENT_TAG_STYLES: Record<PaymentStatus, string> = {
+  awaiting_payment: "bg-[#fff4e5] text-[#9b6b2d]",
+  paid: "bg-[#eef4ec] text-[#5c7653]",
+  payment_failed: "bg-[#faeded] text-[#a34b4b]",
+  expired: "bg-[#faeded] text-[#a34b4b]",
+  session_creation_failed: "bg-[#faeded] text-[#a34b4b]",
+  cod: "bg-[#eaf1fb] text-[#3b6aa0]",
+  bank_transfer_pending: "bg-[#eaf1fb] text-[#3b6aa0]",
+  check_pending: "bg-[#eaf1fb] text-[#3b6aa0]",
 };
 
 function formatDate(iso: string): string {
@@ -214,7 +227,20 @@ export default function OrderDetailClient({ order }: { order: Order }) {
           </SidePanel>
 
           <SidePanel title="Payment" icon={CreditCard}>
-            <div className="text-[13px] text-ink/70">{order.paymentLabel}</div>
+            <div className="space-y-2 text-[13px] text-ink/70">
+              <div>{order.paymentLabel}</div>
+              {order.paymentStatus ? (
+                <span
+                  className={`inline-block whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium ${PAYMENT_TAG_STYLES[order.paymentStatus]}`}
+                >
+                  {PAYMENT_STATUS_LABELS[order.paymentStatus]}
+                </span>
+              ) : (
+                <span className="inline-block whitespace-nowrap rounded-md bg-ink/5 px-2.5 py-1 text-[11px] font-medium text-ink/40">
+                  Legacy / Not recorded
+                </span>
+              )}
+            </div>
           </SidePanel>
         </div>
       </div>

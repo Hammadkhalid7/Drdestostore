@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { connection } from "next/server";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import ProductCatalogGrid from "@/components/ProductCatalogGrid";
@@ -26,6 +27,9 @@ export function isValidPage(page: number) {
 }
 
 export default async function ShopAllContent({ page }: { page: number }) {
+  // See components/NewArrivalsSection.tsx — connection() opts this
+  // request-time MongoDB read out of prerendering.
+  await connection();
   const products = await getAllProducts();
 
   return (

@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import { Package, CheckCircle2, AlertTriangle, ShoppingBag, Clock, Plus, ArrowRight } from "lucide-react";
 import { getAllProducts } from "@/lib/productsStore";
 import { getAllOrders } from "@/lib/ordersStore";
-import { LOW_STOCK_THRESHOLD } from "@/lib/productFormat";
 import ProductTable from "./products/ProductTable";
 import OrderTable from "./orders/OrderTable";
 import PageHeader from "./PageHeader";
@@ -36,13 +36,20 @@ function SectionCard({
 export const instant = false;
 
 export default async function AdminOverviewPage() {
+  // MongoDB's driver touches the current time internally (e.g. BSON
+  // timestamps) during connection/queries, which Cache Components' static
+  // prerendering treats as disallowed synchronous IO — instant = false does
+  // not clear this. connection() opts this request-time admin page out of
+  // the static-shell attempt entirely, matching Next's own guidance for
+  // this exact error (see migrating-to-cache-components.md).
+  await connection();
   const products = await getAllProducts();
   const total = products.length;
   const available = products.filter((p) => p.available !== false).length;
-  const alerts = products.filter((p) => p.available === false || p.stock <= LOW_STOCK_THRESHOLD);
+  const alerts = products.filter((p) => p.stock < 7);
   const recent = [...products].slice(-5).reverse();
 
-  const orders = getAllOrders();
+  const orders = await getAllOrders();
   const pendingOrders = orders.filter((o) => o.status === "pending" || o.status === "processing");
   const recentOrders = orders.slice(0, 5);
 

@@ -12,6 +12,8 @@ type SearchProduct = {
   description: string;
   price: string;
   image: string;
+  available?: boolean;
+  stock?: number;
 };
 
 export default function SearchOverlay({
@@ -123,31 +125,42 @@ export default function SearchOverlay({
               No products found for &ldquo;{query}&rdquo;.
             </p>
           ) : (
-            results.map((product) => (
-              <Link
-                key={product.href}
-                href={product.href}
-                onClick={onClose}
-                className="flex items-center gap-4 px-4 py-3 transition-colors hover:bg-cream"
-              >
-                <div className="relative h-14 w-14 shrink-0 overflow-hidden bg-white">
-                  <Image
-                    src={product.image}
-                    alt={product.name}
-                    fill
-                    sizes="56px"
-                    className="object-contain"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold tracking-[0.1em] text-gold">
-                    {product.brand}
-                  </p>
-                  <p className="truncate text-sm text-ink">{product.name}</p>
-                  <p className="text-xs text-ink/50">{product.price}</p>
-                </div>
-              </Link>
-            ))
+            results.map((product) => {
+              const outOfStock =
+                product.available === false ||
+                (typeof product.stock === "number" && product.stock <= 0);
+              return (
+                <Link
+                  key={product.href}
+                  href={product.href}
+                  onClick={onClose}
+                  className="flex items-center gap-4 px-4 py-3 transition-colors hover:bg-cream"
+                >
+                  <div className="relative h-14 w-14 shrink-0 overflow-hidden bg-white">
+                    <Image
+                      src={product.image}
+                      alt={product.name}
+                      fill
+                      sizes="56px"
+                      className="object-contain"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold tracking-[0.1em] text-gold">
+                      {product.brand}
+                    </p>
+                    <p className="truncate text-sm text-ink">{product.name}</p>
+                    {outOfStock ? (
+                      <p className="text-xs font-semibold tracking-[0.1em] text-red-700/80">
+                        OUT OF STOCK
+                      </p>
+                    ) : (
+                      <p className="text-xs text-ink/50">{product.price}</p>
+                    )}
+                  </div>
+                </Link>
+              );
+            })
           )}
         </div>
       </div>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { ArrowLeft } from "lucide-react";
 import ProductForm from "../ProductForm";
 import PageHeader from "../../PageHeader";
@@ -8,6 +9,9 @@ import { getAllCategories } from "@/lib/categoriesStore";
 export const instant = false;
 
 export default async function NewProductPage() {
+  // See admin/page.tsx — connection() opts this request-time MongoDB read
+  // out of prerendering (instant = false alone does not clear this error).
+  await connection();
   const categories = await getAllCategories();
 
   return (

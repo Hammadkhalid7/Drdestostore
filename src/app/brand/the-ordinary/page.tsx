@@ -1,6 +1,13 @@
 import BrandContent from "@/components/BrandContent";
+import { buildCategoryMetadata } from "@/lib/seo";
 
 export const instant = false;
+
+export const metadata = buildCategoryMetadata({
+  name: "The Ordinary",
+  description: "Shop The Ordinary at Dr Desta Store.",
+  path: "/brand/the-ordinary",
+});
 
 export default function TheOrdinaryBrandPage() {
   return (

@@ -7,20 +7,61 @@ import Footer from "@/components/Footer";
 import Reveal from "@/components/Reveal";
 
 function ContactForm({ onSent }: { onSent: () => void }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (submitting) return;
+
+    setSubmitting(true);
+    setError("");
+
+    const form = e.currentTarget;
+    const data = new FormData(form);
+
+    try {
+      const res = await fetch("/api/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: data.get("name"),
+          email: data.get("email"),
+          subject: data.get("subject"),
+          message: data.get("message"),
+          // Honeypot — left empty by real visitors, invisible to them.
+          website: data.get("website"),
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) {
+        throw new Error(json?.error || "We couldn't send your message. Please try again.");
+      }
+      onSent();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "We couldn't send your message. Please try again.");
+      setSubmitting(false);
+    }
+  }
+
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSent();
-      }}
-      className="space-y-5"
-    >
+    <form onSubmit={handleSubmit} className="space-y-5">
+      {/* Honeypot field: hidden from real visitors via CSS, not `type="hidden"`
+          (which some bots already know to skip), so a bot that blindly fills
+          every field it finds will fill this one too. */}
+      <div className="absolute left-[-9999px] h-0 w-0 overflow-hidden" aria-hidden="true">
+        <label htmlFor="website">Website</label>
+        <input id="website" name="website" type="text" tabIndex={-1} autoComplete="off" />
+      </div>
+
       <div>
         <label className="mb-1.5 block text-xs text-ink/60">Your name</label>
         <input
+          name="name"
           type="text"
           placeholder="Your name"
           required
+          maxLength={100}
           className="w-full border border-ink/20 bg-transparent px-4 py-3 text-sm text-ink placeholder-ink/30 outline-none focus:border-ink"
         />
       </div>
@@ -28,9 +69,11 @@ function ContactForm({ onSent }: { onSent: () => void }) {
       <div>
         <label className="mb-1.5 block text-xs text-ink/60">Email address</label>
         <input
+          name="email"
           type="email"
           placeholder="Email address"
           required
+          maxLength={254}
           className="w-full border border-ink/20 bg-transparent px-4 py-3 text-sm text-ink placeholder-ink/30 outline-none focus:border-ink"
         />
       </div>
@@ -39,6 +82,7 @@ function ContactForm({ onSent }: { onSent: () => void }) {
         <label className="mb-1.5 block text-xs text-ink/60">Subject</label>
         <div className="relative">
           <select
+            name="subject"
             required
             defaultValue=""
             className="w-full appearance-none border border-ink/20 bg-transparent px-4 py-3 text-sm text-ink/60 outline-none focus:border-ink"
@@ -60,8 +104,10 @@ function ContactForm({ onSent }: { onSent: () => void }) {
       <div>
         <label className="mb-1.5 block text-xs text-ink/60">Message</label>
         <textarea
+          name="message"
           placeholder="How can we help?"
           required
+          maxLength={2000}
           rows={6}
           className="w-full resize-none border border-ink/20 bg-transparent px-4 py-3 text-sm text-ink placeholder-ink/30 outline-none focus:border-ink"
         />
@@ -75,11 +121,14 @@ function ContactForm({ onSent }: { onSent: () => void }) {
         .
       </p>
 
+      {error && <p className="text-sm text-red-600">{error}</p>}
+
       <button
         type="submit"
-        className="w-full bg-ink py-4 text-xs font-semibold tracking-[0.2em] text-cream transition-opacity hover:opacity-80"
+        disabled={submitting}
+        className="w-full bg-ink py-4 text-xs font-semibold tracking-[0.2em] text-cream transition-opacity hover:opacity-80 disabled:opacity-50"
       >
-        SEND MESSAGE
+        {submitting ? "SENDING..." : "SEND MESSAGE"}
       </button>
     </form>
   );

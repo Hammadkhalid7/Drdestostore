@@ -23,12 +23,14 @@ export default function AddedToBagDrawer({
   product,
   qty,
   onQtyChange,
+  maxQty,
 }: {
   open: boolean;
   onClose: () => void;
   product: BagProduct;
   qty: number;
   onQtyChange: (qty: number) => void;
+  maxQty?: number;
 }) {
   // Lock body scroll while the drawer is open
   useEffect(() => {
@@ -113,12 +115,18 @@ export default function AddedToBagDrawer({
               <button
                 type="button"
                 onClick={() => onQtyChange(qty + 1)}
-                className="px-3 py-3 text-ink/50 transition-colors hover:text-ink"
+                disabled={maxQty !== undefined && qty >= maxQty}
+                className="px-3 py-3 text-ink/50 transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-ink/50"
                 aria-label="Increase quantity"
               >
                 <Plus size={14} />
               </button>
             </div>
+            {maxQty !== undefined && qty >= maxQty && (
+              <p className="mt-2 text-xs text-ink/50">
+                Maximum available quantity ({maxQty}) selected.
+              </p>
+            )}
           </div>
         </div>
 

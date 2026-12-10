@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import ProductCatalogGrid from "@/components/ProductCatalogGrid";
 import Reveal from "@/components/Reveal";
 import { getProductsByBrand } from "@/data/products";
 import { getAllProducts } from "@/lib/products";
+import { buildBreadcrumbJsonLd } from "@/lib/seo";
 import type { Product } from "@/components/ProductCard";
 
 export const PAGE_SIZE = 16;
@@ -33,11 +35,23 @@ function filterProductsByBrand(products: Product[], brandSlug: string) {
 }
 
 export default async function BrandContent({ brandSlug, page, basePath, displayName }: BrandContentProps) {
+  // See components/NewArrivalsSection.tsx — connection() opts this
+  // request-time MongoDB read out of prerendering.
+  await connection();
   const products = await getAllProducts();
   const allProducts = filterProductsByBrand(products, brandSlug);
+  const breadcrumbJsonLd = buildBreadcrumbJsonLd([
+    { name: "Home", path: "/" },
+    { name: "Shop", path: "/shop" },
+    { name: displayName, path: basePath },
+  ]);
 
   return (
     <div className="flex min-h-full flex-col bg-cream">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+      />
       <Navbar />
       <main className="flex-1">
         <div className="mx-auto max-w-[1800px] px-6 pt-6 sm:px-10">

@@ -7,6 +7,7 @@ import Link from "next/link";
 import Footer from "@/components/Footer";
 import { useCart, type CartItem } from "@/context/CartContext";
 import { ORDER_REVIEW_STORAGE_KEY, type OrderReviewData } from "@/lib/orderReview";
+import { PAYMENT_METHODS, type PaymentMethodId } from "@/lib/paymentMethods";
 
 const FALLBACK_ITEMS: CartItem[] = [
   {
@@ -18,34 +19,6 @@ const FALLBACK_ITEMS: CartItem[] = [
     qty: 1,
   },
 ];
-
-const PAYMENT_METHODS = [
-  {
-    id: "card",
-    label: "Credit / Debit Cards",
-    badges: ["AMEX", "DISCOVER", "VISA", "MASTERCARD"],
-  },
-  {
-    id: "check",
-    label: "Check payments",
-    description:
-      "Please send a check to Store Name, Store Street, Store Town, Store State / County, Store Postcode.",
-  },
-  {
-    id: "bank",
-    label: "Direct bank transfer",
-    description:
-      "Make your payment directly into our bank account. Please use your Order ID as the payment reference. Your order will not be shipped until the funds have cleared in our account.",
-  },
-  {
-    id: "cod",
-    label: "Cash on delivery",
-    description: "Pay with cash upon delivery.",
-    fee: 20,
-  },
-] as const;
-
-type PaymentMethod = (typeof PAYMENT_METHODS)[number]["id"];
 
 function parsePrice(price: string): number {
   const n = parseFloat(price.replace(/[^0-9.]/g, ""));
@@ -60,7 +33,7 @@ export default function CheckoutContent() {
   const router = useRouter();
   const { items } = useCart();
   const [shipToDifferent, setShipToDifferent] = useState(false);
-  const [payment, setPayment] = useState<PaymentMethod>("card");
+  const [payment, setPayment] = useState<PaymentMethodId>("card");
   const [coupon, setCoupon] = useState("");
 
   const cartItems = items.length > 0 ? items : FALLBACK_ITEMS;
@@ -75,9 +48,9 @@ export default function CheckoutContent() {
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
-    const firstName = (data.get("firstName") as string) || "Amina";
-    const lastName = (data.get("lastName") as string) || "Hassan";
-    const email = (data.get("email") as string) || "amina@example.com";
+    const firstName = ((data.get("firstName") as string) || "").trim();
+    const lastName = ((data.get("lastName") as string) || "").trim();
+    const email = ((data.get("email") as string) || "").trim();
     const country = (data.get("country") as string) || "United Arab Emirates";
     const phone = (data.get("phone") as string) || "";
     const street = (data.get("street") as string) || "";
@@ -359,42 +332,11 @@ export default function CheckoutContent() {
                       </label>
 
                       {method.id === "card" && payment === "card" && (
-                        <div className="space-y-6 border-t border-ink/10 bg-white px-5 py-6">
-                          <div>
-                            <label htmlFor="cardNumber" className="text-sm text-ink">
-                              Card number
-                            </label>
-                            <input
-                              id="cardNumber"
-                              type="text"
-                              placeholder="1234 1234 1234 1234"
-                              className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink placeholder:text-ink/40 focus:border-ink focus:outline-none"
-                            />
-                          </div>
-                          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-                            <div>
-                              <label htmlFor="expiry" className="text-sm text-ink">
-                                Expiration date
-                              </label>
-                              <input
-                                id="expiry"
-                                type="text"
-                                placeholder="MM / YY"
-                                className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink placeholder:text-ink/40 focus:border-ink focus:outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label htmlFor="cvc" className="text-sm text-ink">
-                                Security code
-                              </label>
-                              <input
-                                id="cvc"
-                                type="text"
-                                placeholder="CVC"
-                                className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink placeholder:text-ink/40 focus:border-ink focus:outline-none"
-                              />
-                            </div>
-                          </div>
+                        <div className="border-t border-ink/10 bg-white px-5 py-6">
+                          <p className="text-sm leading-relaxed text-ink/60">
+                            You&apos;ll enter your card details securely on Stripe&apos;s
+                            payment page after reviewing your order.
+                          </p>
                         </div>
                       )}
 
