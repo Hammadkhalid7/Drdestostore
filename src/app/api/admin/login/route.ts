@@ -32,6 +32,8 @@ function logFailedLoginDiagnostics(submittedUsername: string, submittedPassword:
     ADMIN_PASSWORD: describe(envPassword),
     submittedUsernameLengthMatches: submittedUsername.length === (envUsername?.length ?? -1),
     submittedPasswordLengthMatches: submittedPassword.length === (envPassword?.length ?? -1),
+    submittedUsernameMatchesConfigured: submittedUsername === (envUsername ?? ""),
+    submittedPasswordMatchesConfigured: submittedPassword === (envPassword ?? ""),
   });
 }
 
