@@ -9,6 +9,7 @@ import type { CartItem } from "@/context/CartContext";
 import {
   ORDER_CONFIRMATION_STORAGE_KEY,
   ORDER_REVIEW_STORAGE_KEY,
+  CHECKOUT_ATTEMPT_STORAGE_KEY,
   generateOrderNumber,
   type OrderReviewData,
 } from "@/lib/orderReview";
@@ -40,6 +41,7 @@ const DEFAULT_DATA: OrderReviewData = {
   fee: 0,
   feeLabel: "",
   total: 50,
+  idempotencyKey: "",
 };
 
 function parsePrice(price: string): number {
@@ -87,7 +89,15 @@ export default function OrderReviewContent() {
 
       if (json.checkoutUrl) {
         // Card payment: hand off to Stripe's hosted checkout page. Leave
-        // `submitting` true — the browser is navigating away.
+        // `submitting` true — the browser is navigating away. Do NOT clear
+        // the companion fingerprint record here — a checkout URL only
+        // means a Stripe session was created, not that payment succeeded.
+        // If the customer cancels or the payment fails, Stripe returns
+        // them to /checkout/review (cancel_url) with this order still
+        // "awaiting_payment"; they must be able to retry it with the same
+        // idempotency key. It's cleared only once payment is actually
+        // confirmed, in OrderConfirmationContent.tsx (reached via Stripe's
+        // success_url only after a completed payment).
         window.location.href = json.checkoutUrl;
         return;
       }
@@ -104,6 +114,7 @@ export default function OrderReviewContent() {
         ORDER_CONFIRMATION_STORAGE_KEY,
         JSON.stringify({ ...data, orderNumber })
       );
+      sessionStorage.removeItem(CHECKOUT_ATTEMPT_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }

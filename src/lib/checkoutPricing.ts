@@ -67,6 +67,7 @@ export async function calculateVerifiedOrder(
       fee,
       feeLabel: fee > 0 ? input.paymentLabel : "",
       total,
+      idempotencyKey: input.idempotencyKey,
     },
   };
 }

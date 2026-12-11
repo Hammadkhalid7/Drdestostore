@@ -3,6 +3,25 @@ import type { CartItem } from "@/context/CartContext";
 export const ORDER_REVIEW_STORAGE_KEY = "dr-desta-order-review";
 export const ORDER_CONFIRMATION_STORAGE_KEY = "dr-desta-order-confirmation";
 
+// Separate from ORDER_REVIEW_STORAGE_KEY: holds just enough to decide, on
+// the next proceed-to-review submit, whether it's an unchanged resubmission
+// of the current attempt (reuse the key) or a new/changed one (mint a new
+// key). Kept out of the OrderReviewData payload itself so it's never sent
+// to the server. Cleared once an order is actually placed, so a later,
+// unrelated checkout — even with coincidentally identical details — never
+// reuses a completed attempt's key.
+export const CHECKOUT_ATTEMPT_STORAGE_KEY = "dr-desta-checkout-attempt";
+
+export type CheckoutAttemptFingerprint = {
+  idempotencyKey: string;
+  fingerprint: string;
+  // The order's email, so the confirmation page can verify payment status
+  // via the existing email-protected status endpoint on the Stripe-return
+  // path, where no email is otherwise available (see
+  // OrderConfirmationContent.tsx and src/app/api/orders/[id]/status).
+  email: string;
+};
+
 export type OrderReviewData = {
   customerName: string;
   email: string;
@@ -19,6 +38,9 @@ export type OrderReviewData = {
   fee: number;
   feeLabel: string;
   total: number;
+  // Generated once per checkout attempt (see CheckoutContent.tsx) so the
+  // server can recognize a retry/duplicate submission of the same attempt.
+  idempotencyKey: string;
 };
 
 export type OrderConfirmationData = OrderReviewData & {

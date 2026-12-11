@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
-import { createOrder, attachStripeSession, markOrderPaymentNotCompleted } from "@/lib/ordersStore";
-import { parseCheckoutInput } from "@/lib/orderFormat";
+import {
+  createOrder,
+  attachStripeSession,
+  markOrderPaymentNotCompleted,
+  getOrderByIdempotencyKey,
+  computeIdempotencyFingerprint,
+} from "@/lib/ordersStore";
+import { parseCheckoutInput, type Order } from "@/lib/orderFormat";
 import { calculateVerifiedOrder } from "@/lib/checkoutPricing";
 import { getInitialPaymentStatusForLabel } from "@/lib/paymentMethods";
 import { getStripe } from "@/lib/stripe";
@@ -22,6 +28,97 @@ function toFils(aed: number): number {
 function getClientKey(request: Request): string {
   const forwardedFor = request.headers.get("x-forwarded-for");
   return `order:${forwardedFor?.split(",")[0]?.trim() || "unknown"}`;
+}
+
+// Creates the Stripe Checkout Session for an order (new, or an existing
+// "awaiting_payment" order being retried). Stripe's own idempotency key is
+// derived from `order.id`, which is now stable across retries of the same
+// idempotency key, so a retry here returns the already-created session
+// instead of creating a second one.
+async function createStripeSessionForOrder(order: Order, origin: string) {
+  const stripe = getStripe();
+
+  const lineItems = order.items.map((item) => ({
+    price_data: {
+      currency: "aed",
+      product_data: { name: item.name },
+      unit_amount: toFils(parsePrice(item.price)),
+    },
+    quantity: item.qty,
+  }));
+
+  if (order.fee > 0) {
+    lineItems.push({
+      price_data: {
+        currency: "aed",
+        product_data: { name: order.feeLabel || "Fee" },
+        unit_amount: toFils(order.fee),
+      },
+      quantity: 1,
+    });
+  }
+
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: "payment",
+      line_items: lineItems,
+      success_url: `${origin}/checkout/confirmation?orderId=${order.id}`,
+      cancel_url: `${origin}/checkout/review`,
+      customer_email: order.email,
+      client_reference_id: order.id,
+      metadata: { orderId: order.id },
+    },
+    { idempotencyKey: `checkout-session-${order.id}` }
+  );
+
+  if (!session.url) {
+    throw new Error("Stripe session has no redirect URL.");
+  }
+
+  await attachStripeSession(order.id, session.id);
+  return session;
+}
+
+// Shared by both ways an "existing order" can surface: a direct lookup by
+// idempotency key before any new order is created, and losing a concurrent
+// insert race inside createOrder. Both paths run the exact same fingerprint
+// comparison before the existing order is ever trusted or reused.
+async function handleExistingOrderRetry(
+  existing: Order,
+  fingerprint: string,
+  request: Request
+): Promise<NextResponse> {
+  if (existing.idempotencyFingerprint !== fingerprint) {
+    return NextResponse.json(
+      {
+        error:
+          "This checkout session no longer matches your cart or details. Please restart checkout.",
+      },
+      { status: 409 }
+    );
+  }
+
+  if (existing.paymentStatus !== "awaiting_payment") {
+    // Already resolved (paid, cod, bank transfer, failed, expired, or any
+    // other terminal/non-card state) — never reopen a Stripe session for it.
+    return NextResponse.json({ order: existing }, { status: 200 });
+  }
+
+  const origin = request.headers.get("origin") ?? new URL(request.url).origin;
+  try {
+    const session = await createStripeSessionForOrder(existing, origin);
+    return NextResponse.json(
+      { checkoutUrl: session.url, order: { id: existing.id } },
+      { status: 200 }
+    );
+  } catch (err) {
+    console.error("Stripe checkout session creation failed:", err);
+    await markOrderPaymentNotCompleted(existing.id, "session_creation_failed");
+    return NextResponse.json(
+      { error: "We couldn't start the payment process. Please try again." },
+      { status: 502 }
+    );
+  }
 }
 
 export async function POST(request: Request) {
@@ -46,72 +143,67 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
 
+  const fingerprint = computeIdempotencyFingerprint(parsed.value);
+
+  // Look up an existing order for this idempotency key BEFORE doing any
+  // fresh product/stock validation — a genuine retry should return what was
+  // already decided for the first attempt, not re-run pricing/stock checks
+  // that could legitimately differ (e.g. stock sold out in between) and
+  // produce a confusing result for what is, from the customer's side, the
+  // same submission.
+  const existingByKey = await getOrderByIdempotencyKey(parsed.value.idempotencyKey);
+  if (existingByKey) {
+    return handleExistingOrderRetry(existingByKey, fingerprint, request);
+  }
+
   const calculated = await calculateVerifiedOrder(parsed.value);
   if (!calculated.ok) {
+    // The losing side of a concurrent request for the same idempotency key
+    // can fail this check (e.g. stock changed between the pre-check above
+    // and now) even though the winning request already created the order.
+    // Re-check before surfacing the error, so a genuine concurrent retry
+    // still gets its existing order back — through the same fingerprint
+    // check and Stripe handling as any other existing-order match — rather
+    // than a confusing stock/pricing error.
+    const raceWinner = await getOrderByIdempotencyKey(parsed.value.idempotencyKey);
+    if (raceWinner) {
+      return handleExistingOrderRetry(raceWinner, fingerprint, request);
+    }
     return NextResponse.json({ error: calculated.error }, { status: 400 });
   }
 
   const paymentStatus = getInitialPaymentStatusForLabel(parsed.value.paymentLabel);
 
-  let order;
+  let created;
   try {
-    order = await createOrder(calculated.value, paymentStatus);
+    created = await createOrder(calculated.value, fingerprint, paymentStatus);
   } catch {
     return NextResponse.json({ error: "Order could not be placed." }, { status: 500 });
   }
 
+  if (!created.isNew) {
+    // Lost a concurrent race to another request with the same idempotency
+    // key — run the exact same existing-order handling as the pre-check
+    // above rather than treating this as a fresh order.
+    return handleExistingOrderRetry(created.order, fingerprint, request);
+  }
+
+  const order = created.order;
+
   // COD / Bank transfer / Check — unchanged from Stage 10C: no Stripe
   // involved, the order is created as-is and returned immediately.
-  if (paymentStatus !== "awaiting_payment") {
+  if (order.paymentStatus !== "awaiting_payment") {
     return NextResponse.json({ order }, { status: 201 });
   }
 
   // Card — create a Stripe Checkout Session for the server-verified total.
   const origin = request.headers.get("origin") ?? new URL(request.url).origin;
-
   try {
-    const stripe = getStripe();
-
-    const lineItems = order.items.map((item) => ({
-      price_data: {
-        currency: "aed",
-        product_data: { name: item.name },
-        unit_amount: toFils(parsePrice(item.price)),
-      },
-      quantity: item.qty,
-    }));
-
-    if (order.fee > 0) {
-      lineItems.push({
-        price_data: {
-          currency: "aed",
-          product_data: { name: order.feeLabel || "Fee" },
-          unit_amount: toFils(order.fee),
-        },
-        quantity: 1,
-      });
-    }
-
-    const session = await stripe.checkout.sessions.create(
-      {
-        mode: "payment",
-        line_items: lineItems,
-        success_url: `${origin}/checkout/confirmation?orderId=${order.id}`,
-        cancel_url: `${origin}/checkout/review`,
-        customer_email: order.email,
-        client_reference_id: order.id,
-        metadata: { orderId: order.id },
-      },
-      { idempotencyKey: `checkout-session-${order.id}` }
+    const session = await createStripeSessionForOrder(order, origin);
+    return NextResponse.json(
+      { checkoutUrl: session.url, order: { id: order.id } },
+      { status: 201 }
     );
-
-    if (!session.url) {
-      throw new Error("Stripe session has no redirect URL.");
-    }
-
-    await attachStripeSession(order.id, session.id);
-
-    return NextResponse.json({ checkoutUrl: session.url, order: { id: order.id } }, { status: 201 });
   } catch (err) {
     console.error("Stripe checkout session creation failed:", err);
     await markOrderPaymentNotCompleted(order.id, "session_creation_failed");

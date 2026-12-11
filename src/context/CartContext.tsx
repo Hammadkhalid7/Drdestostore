@@ -25,6 +25,7 @@ export type CartResult = { qty: number; message?: string };
 
 type CartContextValue = {
   items: CartItem[];
+  hydrated: boolean;
   totalCount: number;
   addItem: (item: Omit<CartItem, "qty">, qty: number, stockInfo?: StockInfo) => CartResult;
   updateQty: (href: string, qty: number) => CartResult;
@@ -242,6 +243,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     <CartContext.Provider
       value={{
         items,
+        hydrated,
         totalCount,
         addItem,
         updateQty,

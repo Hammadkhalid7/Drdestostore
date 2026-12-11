@@ -6,19 +6,66 @@ import Image from "next/image";
 import Link from "next/link";
 import Footer from "@/components/Footer";
 import { useCart, type CartItem } from "@/context/CartContext";
-import { ORDER_REVIEW_STORAGE_KEY, type OrderReviewData } from "@/lib/orderReview";
+import {
+  ORDER_REVIEW_STORAGE_KEY,
+  CHECKOUT_ATTEMPT_STORAGE_KEY,
+  type OrderReviewData,
+  type CheckoutAttemptFingerprint,
+} from "@/lib/orderReview";
 import { PAYMENT_METHODS, type PaymentMethodId } from "@/lib/paymentMethods";
 
-const FALLBACK_ITEMS: CartItem[] = [
-  {
-    href: "/product/cerave-foaming-cleanser-with-hyaluronic-acid",
-    name: "Cerave Foaming Cleanser with Hyaluronic Acid",
-    brand: "CERAVE",
-    price: "AED 50",
-    image: "/products/2757-shop5.png",
-    qty: 1,
-  },
-];
+type FieldErrors = Partial<
+  Record<
+    "firstName" | "lastName" | "email" | "phone" | "street" | "city" | "state",
+    string
+  >
+>;
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return <p className="mt-1.5 text-xs text-red-600">{message}</p>;
+}
+
+type CheckoutFingerprintFields = {
+  customerName: string;
+  email: string;
+  phone: string;
+  country: string;
+  street: string;
+  apartment: string;
+  city: string;
+  state: string;
+  notes: string;
+  paymentLabel: string;
+  items: CartItem[];
+};
+
+// Deterministic, normalized representation of every order-affecting field —
+// mirrors (but is independent of) the server's own fingerprint in
+// ordersStore.ts. Used only to decide, client-side, whether a submission is
+// an unchanged resubmission of the current attempt (reuse its idempotency
+// key) or a changed one (mint a new key). Order-independent on items so
+// re-rendering the cart in a different order doesn't look like a change.
+function buildCheckoutFingerprint(fields: CheckoutFingerprintFields): string {
+  const items = [...fields.items]
+    .map((item) => ({ href: item.href, qty: item.qty }))
+    .sort((a, b) => a.href.localeCompare(b.href));
+  return JSON.stringify({
+    customerName: fields.customerName.trim(),
+    email: fields.email.trim().toLowerCase(),
+    phone: fields.phone.trim(),
+    country: fields.country.trim(),
+    street: fields.street.trim(),
+    apartment: fields.apartment.trim(),
+    city: fields.city.trim(),
+    state: fields.state.trim(),
+    notes: fields.notes.trim(),
+    paymentLabel: fields.paymentLabel,
+    items,
+  });
+}
 
 function parsePrice(price: string): number {
   const n = parseFloat(price.replace(/[^0-9.]/g, ""));
@@ -31,12 +78,13 @@ function formatAmount(n: number): string {
 
 export default function CheckoutContent() {
   const router = useRouter();
-  const { items } = useCart();
+  const { items, hydrated } = useCart();
   const [shipToDifferent, setShipToDifferent] = useState(false);
   const [payment, setPayment] = useState<PaymentMethodId>("card");
   const [coupon, setCoupon] = useState("");
+  const [errors, setErrors] = useState<FieldErrors>({});
 
-  const cartItems = items.length > 0 ? items : FALLBACK_ITEMS;
+  const cartItems = items;
   const subtotal = cartItems.reduce(
     (sum, item) => sum + parsePrice(item.price) * item.qty,
     0
@@ -47,20 +95,75 @@ export default function CheckoutContent() {
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (cartItems.length === 0) return;
+
     const data = new FormData(e.currentTarget);
     const firstName = ((data.get("firstName") as string) || "").trim();
     const lastName = ((data.get("lastName") as string) || "").trim();
     const email = ((data.get("email") as string) || "").trim();
     const country = (data.get("country") as string) || "United Arab Emirates";
-    const phone = (data.get("phone") as string) || "";
-    const street = (data.get("street") as string) || "";
+    const phone = ((data.get("phone") as string) || "").trim();
+    const street = ((data.get("street") as string) || "").trim();
     const apartment = (data.get("apartment") as string) || "";
-    const city = (data.get("city") as string) || "";
-    const state = (data.get("state") as string) || "";
+    const city = ((data.get("city") as string) || "").trim();
+    const state = ((data.get("state") as string) || "").trim();
     const notes = (data.get("notes") as string) || "";
 
+    // Client-side checks are for immediate feedback only — the server
+    // (parseCheckoutInput) re-validates everything below regardless.
+    const nextErrors: FieldErrors = {};
+    if (!firstName) nextErrors.firstName = "First name is required.";
+    if (!lastName) nextErrors.lastName = "Last name is required.";
+    if (!email) nextErrors.email = "Email address is required.";
+    else if (!EMAIL_RE.test(email)) nextErrors.email = "Enter a valid email address.";
+    if (!phone) nextErrors.phone = "Phone number is required.";
+    if (!street) nextErrors.street = "Street address is required.";
+    if (!city) nextErrors.city = "Town / City is required.";
+    if (!state) nextErrors.state = "State / County is required.";
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      return;
+    }
+    setErrors({});
+
+    const customerName = `${firstName} ${lastName}`.trim();
+    const fingerprint = buildCheckoutFingerprint({
+      customerName,
+      email,
+      phone,
+      country,
+      street,
+      apartment,
+      city,
+      state,
+      notes,
+      paymentLabel: selectedMethod.label,
+      items: cartItems,
+    });
+
+    // Reuse the previous attempt's idempotency key only if this submission's
+    // normalized details are identical to the last one stored — an
+    // unchanged resubmission (e.g. the customer went back from review
+    // without changing anything). Any change to a meaningful field, a
+    // missing/corrupt companion record, or a completed checkout (which
+    // clears this on success — see OrderReviewContent.tsx) all fall through
+    // to minting a fresh key.
+    let idempotencyKey = crypto.randomUUID();
+    try {
+      const storedRaw = sessionStorage.getItem(CHECKOUT_ATTEMPT_STORAGE_KEY);
+      if (storedRaw) {
+        const stored = JSON.parse(storedRaw) as CheckoutAttemptFingerprint;
+        if (stored.idempotencyKey && stored.fingerprint === fingerprint) {
+          idempotencyKey = stored.idempotencyKey;
+        }
+      }
+    } catch {
+      // corrupt/unavailable storage — fall back to the fresh key above
+    }
+
     const payload: OrderReviewData = {
-      customerName: `${firstName} ${lastName}`.trim(),
+      customerName,
       email,
       phone,
       country,
@@ -75,10 +178,15 @@ export default function CheckoutContent() {
       fee: codFee,
       feeLabel: selectedMethod.label,
       total,
+      idempotencyKey,
     };
 
     try {
       sessionStorage.setItem(ORDER_REVIEW_STORAGE_KEY, JSON.stringify(payload));
+      sessionStorage.setItem(
+        CHECKOUT_ATTEMPT_STORAGE_KEY,
+        JSON.stringify({ idempotencyKey, fingerprint, email } satisfies CheckoutAttemptFingerprint)
+      );
     } catch {
       // ignore storage errors
     }
@@ -103,12 +211,26 @@ export default function CheckoutContent() {
               className="h-12 w-auto object-contain"
             />
           </Link>
-          <p className="hidden text-xs tracking-[0.25em] text-ink/50 sm:block">CHECKOUT / PROTOTYPE</p>
         </div>
       </header>
 
       <main className="flex-1">
         <div className="mx-auto max-w-[1800px] px-6 pt-10 pb-24 sm:px-10">
+          {hydrated && cartItems.length === 0 ? (
+            <div className="mx-auto max-w-lg py-20 text-center">
+              <p className="text-xs font-semibold tracking-[0.3em] text-gold">YOUR BAG IS EMPTY</p>
+              <h1 className="mt-4 font-display text-4xl text-ink">Nothing to check out yet.</h1>
+              <p className="mt-4 text-base text-ink/60">
+                Add a few things you love, then come back here to complete your order.
+              </p>
+              <Link
+                href="/shop"
+                className="mt-8 inline-block bg-ink px-8 py-4 text-xs font-semibold tracking-[0.2em] text-cream transition-opacity hover:opacity-80"
+              >
+                CONTINUE SHOPPING
+              </Link>
+            </div>
+          ) : (
           <form
             onSubmit={handleSubmit}
             className="grid grid-cols-1 gap-12 lg:grid-cols-[1fr_440px]"
@@ -133,9 +255,9 @@ export default function CheckoutContent() {
                     name="email"
                     type="email"
                     placeholder="Email address"
-                    defaultValue="amina@example.com"
                     className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink placeholder:text-ink/40 focus:border-ink focus:outline-none"
                   />
+                  <FieldError message={errors.email} />
                 </div>
               </section>
 
@@ -151,9 +273,10 @@ export default function CheckoutContent() {
                         id="firstName"
                         name="firstName"
                         type="text"
-                        defaultValue="Amina"
-                        className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink focus:border-ink focus:outline-none"
+                        placeholder="First name"
+                        className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink placeholder:text-ink/40 focus:border-ink focus:outline-none"
                       />
+                      <FieldError message={errors.firstName} />
                     </div>
                     <div>
                       <label htmlFor="lastName" className="text-sm text-ink">
@@ -163,9 +286,10 @@ export default function CheckoutContent() {
                         id="lastName"
                         name="lastName"
                         type="text"
-                        defaultValue="Hassan"
-                        className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink focus:border-ink focus:outline-none"
+                        placeholder="Last name"
+                        className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink placeholder:text-ink/40 focus:border-ink focus:outline-none"
                       />
+                      <FieldError message={errors.lastName} />
                     </div>
                   </div>
 
@@ -193,6 +317,7 @@ export default function CheckoutContent() {
                       placeholder="House number and street name"
                       className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink placeholder:text-ink/40 focus:border-ink focus:outline-none"
                     />
+                    <FieldError message={errors.street} />
                   </div>
 
                   <div>
@@ -219,6 +344,7 @@ export default function CheckoutContent() {
                         type="text"
                         className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink focus:border-ink focus:outline-none"
                       />
+                      <FieldError message={errors.city} />
                     </div>
                     <div>
                       <label htmlFor="state" className="text-sm text-ink">
@@ -230,6 +356,7 @@ export default function CheckoutContent() {
                         type="text"
                         className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink focus:border-ink focus:outline-none"
                       />
+                      <FieldError message={errors.state} />
                     </div>
                   </div>
 
@@ -241,9 +368,10 @@ export default function CheckoutContent() {
                       id="phone"
                       name="phone"
                       type="text"
-                      defaultValue="+971 •• ••• ••••"
-                      className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink focus:border-ink focus:outline-none"
+                      placeholder="+971 •• ••• ••••"
+                      className="mt-2 w-full border border-ink/20 bg-white px-4 py-3 text-sm text-ink placeholder:text-ink/40 focus:border-ink focus:outline-none"
                     />
+                    <FieldError message={errors.phone} />
                   </div>
 
                   <label className="flex items-center gap-3 text-sm text-ink">
@@ -441,6 +569,7 @@ export default function CheckoutContent() {
               </button>
             </div>
           </form>
+          )}
         </div>
       </main>
       <Footer />

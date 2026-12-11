@@ -55,6 +55,9 @@ export type Order = OrderReviewData & {
   paymentStatus?: PaymentStatus;
   stripeSessionId?: string;
   stripePaymentIntentId?: string;
+  // Added for duplicate-order protection. Optional: orders created before
+  // this existed simply don't have them.
+  idempotencyFingerprint?: string;
 };
 
 export function isOrderStatus(value: unknown): value is OrderStatus {
@@ -79,6 +82,9 @@ export type CheckoutInput = {
   notes: string;
   paymentLabel: string;
   items: CheckoutItemInput[];
+  // Opaque, client-generated per checkout attempt — see ordersStore.ts for
+  // how it's used to detect and safely dedupe duplicate submissions.
+  idempotencyKey: string;
 };
 
 export type CheckoutParseResult =
@@ -113,9 +119,32 @@ export function parseCheckoutInput(body: unknown): CheckoutParseResult {
   const str = (key: string): string =>
     typeof b[key] === "string" ? (b[key] as string).trim() : "";
 
+  // Required for every payment method, including COD and bank transfer,
+  // which can't be fulfilled without a physical shipping address.
+  // Apartment/unit stays optional.
+  const street = str("street");
+  if (!street) {
+    return { ok: false, error: "A street address is required." };
+  }
+
+  const city = str("city");
+  if (!city) {
+    return { ok: false, error: "A city is required." };
+  }
+
+  const state = str("state");
+  if (!state) {
+    return { ok: false, error: "A state / county is required." };
+  }
+
   const notes = str("notes");
   if (notes.length > MAX_NOTES_LENGTH) {
     return { ok: false, error: "Order notes are too long." };
+  }
+
+  const idempotencyKey = str("idempotencyKey");
+  if (!idempotencyKey || idempotencyKey.length < 8 || idempotencyKey.length > 200) {
+    return { ok: false, error: "Invalid checkout session. Please restart checkout." };
   }
 
   const paymentLabel = str("paymentLabel");
@@ -156,13 +185,14 @@ export function parseCheckoutInput(body: unknown): CheckoutParseResult {
       email,
       phone,
       country: str("country") || "United Arab Emirates",
-      street: str("street"),
+      street,
       apartment: str("apartment"),
-      city: str("city"),
-      state: str("state"),
+      city,
+      state,
       notes,
       paymentLabel,
       items: Array.from(mergedQtyByHref.entries()).map(([href, qty]) => ({ href, qty })),
+      idempotencyKey,
     },
   };
 }

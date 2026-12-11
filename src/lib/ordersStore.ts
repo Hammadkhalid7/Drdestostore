@@ -1,6 +1,7 @@
+import crypto from "crypto";
 import { getDb } from "@/lib/mongodb";
 import { generateOrderNumber, type OrderReviewData } from "@/lib/orderReview";
-import { type Order, type OrderStatus, type PaymentStatus } from "@/lib/orderFormat";
+import { type Order, type OrderStatus, type PaymentStatus, type CheckoutInput } from "@/lib/orderFormat";
 
 const COLLECTION = "orders";
 
@@ -30,6 +31,41 @@ export async function getOrderById(id: string): Promise<Order | undefined> {
   const collection = await getCollection();
   const order = await collection.findOne({ id }, { projection: { _id: 0 } });
   return order ?? undefined;
+}
+
+export async function getOrderByIdempotencyKey(idempotencyKey: string): Promise<Order | undefined> {
+  const collection = await getCollection();
+  const order = await collection.findOne({ idempotencyKey }, { projection: { _id: 0 } });
+  return order ?? undefined;
+}
+
+// A one-way digest of every order-affecting field the customer controls
+// (cart contents, customer/shipping details, payment method) — deliberately
+// excludes price/subtotal/fee/total, which are server-computed from live
+// product data, not customer intent. Used to detect whether a request
+// reusing an idempotency key is really a retry of the same attempt, or a
+// different one (e.g. a changed cart or payment method) wrongly reusing an
+// old key. Stored as just this hex digest — never the underlying fields —
+// so comparing it exposes nothing about the customer beyond what the order
+// document itself already records.
+export function computeIdempotencyFingerprint(input: CheckoutInput): string {
+  const items = input.items
+    .map((item) => ({ href: item.href, qty: item.qty }))
+    .sort((a, b) => a.href.localeCompare(b.href));
+  const canonical = {
+    customerName: input.customerName,
+    email: input.email.toLowerCase(),
+    phone: input.phone,
+    country: input.country,
+    street: input.street,
+    apartment: input.apartment,
+    city: input.city,
+    state: input.state,
+    notes: input.notes,
+    paymentLabel: input.paymentLabel,
+    items,
+  };
+  return crypto.createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
 export type OrderTrackingInfo = {
@@ -71,30 +107,56 @@ export async function getOrderForTracking(
   };
 }
 
+// Creates an order keyed by idempotencyKey rather than by the freshly
+// generated order `id`: the upsert's match filter is the idempotency key,
+// so two requests racing on the same key can never both insert. `isNew`
+// tells the caller whether this call's insert won (false means the
+// returned order is someone else's already-created order for this key —
+// the caller must run the same fingerprint check it would for any other
+// existing-order match before trusting/reusing it).
 export async function createOrder(
   input: OrderReviewData,
+  idempotencyFingerprint: string,
   paymentStatus?: PaymentStatus
-): Promise<Order> {
+): Promise<{ order: Order; isNew: boolean }> {
   const collection = await getCollection();
   const id = await uniqueOrderId();
   const now = new Date().toISOString();
   const order: Order = {
     ...input,
     id,
+    idempotencyFingerprint,
     status: "pending",
     createdAt: now,
     updatedAt: now,
     ...(paymentStatus ? { paymentStatus } : {}),
   };
-  const result = await collection.updateOne(
-    { id },
-    { $setOnInsert: order },
-    { upsert: true }
-  );
-  if (!result.upsertedId) {
-    throw new Error(`Order id "${id}" already exists.`);
+
+  try {
+    const result = await collection.findOneAndUpdate(
+      { idempotencyKey: input.idempotencyKey },
+      { $setOnInsert: order },
+      { upsert: true, returnDocument: "after", projection: { _id: 0 } }
+    );
+    if (!result) {
+      throw new Error("Order upsert returned no document.");
+    }
+    return { order: result, isNew: result.id === id };
+  } catch (err: unknown) {
+    // A unique-index violation on idempotencyKey here means we lost a
+    // concurrent race to another request creating the same order — not a
+    // real failure. Fetch the winner instead of surfacing an error. Any
+    // other error (including a collision on the separate `id` index, or an
+    // unrelated database error) is rethrown unchanged.
+    const mongoErr = err as { code?: number; keyPattern?: Record<string, unknown> };
+    if (mongoErr.code === 11000 && mongoErr.keyPattern && "idempotencyKey" in mongoErr.keyPattern) {
+      const existing = await getOrderByIdempotencyKey(input.idempotencyKey);
+      if (existing) {
+        return { order: existing, isNew: false };
+      }
+    }
+    throw err;
   }
-  return order;
 }
 
 // Records the Stripe Checkout Session created for this order. Does not

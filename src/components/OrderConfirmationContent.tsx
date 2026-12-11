@@ -9,8 +9,10 @@ import Footer from "@/components/Footer";
 import type { CartItem } from "@/context/CartContext";
 import {
   ORDER_CONFIRMATION_STORAGE_KEY,
+  CHECKOUT_ATTEMPT_STORAGE_KEY,
   generateOrderNumber,
   type OrderConfirmationData,
+  type CheckoutAttemptFingerprint,
 } from "@/lib/orderReview";
 
 type PaymentStatusInfo = { paymentStatus: string | null } | null;
@@ -42,6 +44,7 @@ const DEFAULT_DATA: OrderConfirmationData = {
   fee: 0,
   feeLabel: "",
   total: 50,
+  idempotencyKey: "",
   orderNumber: generateOrderNumber(),
 };
 
@@ -73,23 +76,51 @@ export default function OrderConfirmationContent() {
   }, []);
 
   // Payment status is never trusted from the URL — Stripe's success_url only
-  // carries the order id as a lookup key. The actual status always comes
-  // from a fresh server/database read, and the endpoint itself now requires
-  // the order's email as a second factor (Stage 11E security fix) — never a
-  // hardcoded fallback. That email is only known here when this page was
-  // reached via the normal checkout flow's own sessionStorage; a return from
-  // Stripe only carries `orderId` in the URL, with no email available, so
-  // the status lookup is skipped rather than guessed.
+  // carries the order id as a lookup key, and reaching it is not itself
+  // proof of a settled payment (delayed-notification payment methods can
+  // redirect here before the webhook confirms anything). The actual status
+  // always comes from a fresh server/database read via the email-protected
+  // status endpoint (Stage 11E), never a hardcoded fallback or URL-shape
+  // check. For the normal checkout flow, that email comes from this page's
+  // own sessionStorage; for a return from Stripe (only `orderId` in the
+  // URL), it comes from the companion checkout-attempt record written
+  // before the redirect (see CheckoutContent.tsx). If neither is
+  // available, the lookup — and therefore clearing the retry key below —
+  // is skipped rather than guessed.
   useEffect(() => {
     const orderId = (hasStoredData && data.orderNumber) || searchParams.get("orderId");
-    const email = hasStoredData ? data.email : "";
+
+    let email = hasStoredData ? data.email : "";
+    if (!email) {
+      try {
+        const raw = sessionStorage.getItem(CHECKOUT_ATTEMPT_STORAGE_KEY);
+        if (raw) {
+          email = (JSON.parse(raw) as CheckoutAttemptFingerprint).email || "";
+        }
+      } catch {
+        // ignore corrupt storage
+      }
+    }
+
     if (!orderId || !email) return;
 
     let cancelled = false;
     fetch(`/api/orders/${orderId}/status?email=${encodeURIComponent(email)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
-        if (!cancelled) setPaymentInfo(json);
+        if (cancelled) return;
+        setPaymentInfo(json);
+        // Only ever clear the retry key on a server-confirmed "paid"
+        // status for this exact order — pending, failed, expired, a
+        // lookup mismatch, or a request error (json is null) must all
+        // leave it in place so a genuine retry stays possible.
+        if (json?.id === orderId && json?.paymentStatus === "paid") {
+          try {
+            sessionStorage.removeItem(CHECKOUT_ATTEMPT_STORAGE_KEY);
+          } catch {
+            // ignore storage errors
+          }
+        }
       })
       .catch(() => {
         if (!cancelled) setPaymentInfo(null);
