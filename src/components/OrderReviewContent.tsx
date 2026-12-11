@@ -167,15 +167,19 @@ export default function OrderReviewContent() {
                 <p className="mt-4 text-sm text-ink">
                   {data.customerName} &middot; {data.email}
                 </p>
-                <p className="mt-1 text-sm text-ink/40">Illustrative customer details</p>
               </section>
 
               <section className="border-t border-ink/10 pt-8">
                 <p className="text-xs font-semibold tracking-[0.3em] text-gold">
                   SHIPPING ADDRESS
                 </p>
-                <p className="mt-4 text-sm text-ink">Your entered address</p>
-                <p className="mt-1 text-sm text-ink/40">{data.country}</p>
+                <p className="mt-4 text-sm text-ink">
+                  {data.street}
+                  {data.apartment ? `, ${data.apartment}` : ""}
+                </p>
+                <p className="mt-1 text-sm text-ink/40">
+                  {data.city}, {data.state} &middot; {data.country}
+                </p>
               </section>
 
               <section className="border-t border-ink/10 pt-8">
