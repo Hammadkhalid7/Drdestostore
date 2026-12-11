@@ -1,0 +1,256 @@
+import crypto from "crypto";
+import type Stripe from "stripe";
+import type { Order } from "@/lib/orderFormat";
+import type { PaymentTransitionOutcome } from "@/lib/ordersStore";
+import type { ClaimOutcome } from "@/lib/stripeEvents";
+
+// Everything the processor needs from the outside world, injected so tests
+// can supply mocks instead of a real database/Stripe connection. Production
+// wiring lives in src/app/api/stripe/webhook/route.ts.
+export type ProcessorDeps = {
+  claim: (eventId: string, ownerToken: string, leaseMs: number) => Promise<ClaimOutcome>;
+  renew: (eventId: string, ownerToken: string, leaseMs: number) => Promise<boolean>;
+  complete: (eventId: string, ownerToken: string) => Promise<boolean>;
+  release: (eventId: string, ownerToken: string) => Promise<boolean>;
+  getOrder: (id: string) => Promise<Order | undefined>;
+  markPaid: (
+    id: string,
+    info: { paymentIntentId: string; amount: number; currency: string }
+  ) => Promise<PaymentTransitionOutcome>;
+  markNotCompleted: (
+    id: string,
+    status: "payment_failed" | "expired" | "session_creation_failed"
+  ) => Promise<PaymentTransitionOutcome>;
+  leaseMs: number;
+  generateOwnerToken?: () => string;
+};
+
+export type ProcessResult =
+  | { httpStatus: 200; body: { received: true; duplicate?: true } }
+  | { httpStatus: 500; body: { error: string } };
+
+// Thrown internally when a worker discovers, right before mutating, that
+// it no longer owns the event's lease. Caught specially in
+// processStripeEvent so this is acknowledged to Stripe as a (harmless)
+// duplicate rather than surfaced as a failure needing a retry — another
+// worker already owns, and is responsible for, this delivery.
+class LeaseLostError extends Error {
+  constructor() {
+    super("Lost the event lease before mutating the order.");
+    this.name = "LeaseLostError";
+  }
+}
+
+// Thrown when the verified session's id doesn't match the order's own
+// stored stripeSessionId (including when the order has none stored yet).
+// Never caught specially — it's handled exactly like a missing order: a
+// clearly logged, retryable failure, never a silent success.
+class SessionIdMismatchError extends Error {
+  constructor(orderId: string, expected: string | undefined, actual: string) {
+    super(
+      `Stripe webhook: session id mismatch for order "${orderId}" ` +
+        `(order has "${expected ?? "none"}", event has "${actual}").`
+    );
+    this.name = "SessionIdMismatchError";
+  }
+}
+
+function assertSessionIdMatches(orderId: string, order: Order, session: Stripe.Checkout.Session): void {
+  if (!order.stripeSessionId || order.stripeSessionId !== session.id) {
+    throw new SessionIdMismatchError(orderId, order.stripeSessionId, session.id);
+  }
+}
+
+function orderIdFromSession(session: Stripe.Checkout.Session): string | null {
+  return session.metadata?.orderId ?? session.client_reference_id ?? null;
+}
+
+function logTransitionOutcome(action: string, orderId: string, result: PaymentTransitionOutcome): void {
+  switch (result.outcome) {
+    case "updated":
+      console.log(`Stripe webhook: order ${orderId} transitioned (${action}).`);
+      return;
+    case "already_paid":
+      console.log(`Stripe webhook: order ${orderId} was already paid — ${action} event is a no-op.`);
+      return;
+    case "not_found":
+      // We already checked the order exists before calling this — seeing
+      // this means it vanished in between (e.g. a concurrent deletion).
+      console.error(`Stripe webhook: order ${orderId} vanished during ${action} transition.`);
+      return;
+    case "unexpected_state":
+      console.error(
+        `Stripe webhook: order ${orderId} was in an unexpected payment status for ${action}; left unchanged.`
+      );
+      return;
+  }
+}
+
+async function handlePaidSession(
+  session: Stripe.Checkout.Session,
+  deps: ProcessorDeps,
+  eventId: string,
+  ownerToken: string
+): Promise<void> {
+  const orderId = orderIdFromSession(session);
+  if (!orderId) return;
+
+  const order = await deps.getOrder(orderId);
+  if (!order) {
+    // Missing order is now a retryable failure, not a silent no-op — see
+    // the outer catch in processStripeEvent. This matters once Preview and
+    // Production use separate databases: an event whose order genuinely
+    // isn't in *this* database should fail loudly and retry/eventually
+    // show up as a failed delivery in Stripe's dashboard, not succeed
+    // silently while doing nothing.
+    throw new Error(`Stripe webhook: unknown order id "${orderId}"`);
+  }
+
+  // Identity binding: the order id in the event's metadata isn't enough on
+  // its own — the order must also have this exact Checkout Session
+  // recorded against it (set by attachStripeSession when the session was
+  // created). A missing or mismatched stored session id is treated the
+  // same as a missing order: a clearly logged, retryable failure, never a
+  // silent success — it must never reach the mutation below.
+  assertSessionIdMatches(orderId, order, session);
+
+  // Never trust the webhook's own claim of success in isolation — verify
+  // the session really is paid, then verify the amount and currency match
+  // what the server itself calculated for this order, before mutating
+  // anything. Unchanged from before this change.
+  if (session.payment_status !== "paid") return;
+
+  const expectedAmountFils = Math.round(order.total * 100);
+  if (session.amount_total !== expectedAmountFils || session.currency !== "aed") {
+    console.error(
+      `Stripe webhook: amount/currency mismatch for order ${orderId} ` +
+        `(expected ${expectedAmountFils} aed, got ${session.amount_total} ${session.currency})`
+    );
+    return;
+  }
+
+  const stillOwn = await deps.renew(eventId, ownerToken, deps.leaseMs);
+  if (!stillOwn) {
+    throw new LeaseLostError();
+  }
+
+  const paymentIntentId =
+    typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id ?? "";
+
+  const result = await deps.markPaid(orderId, {
+    paymentIntentId,
+    amount: session.amount_total ?? 0,
+    currency: session.currency ?? "aed",
+  });
+  logTransitionOutcome("paid", orderId, result);
+}
+
+async function handleUnpaidSession(
+  session: Stripe.Checkout.Session,
+  status: "payment_failed" | "expired",
+  deps: ProcessorDeps,
+  eventId: string,
+  ownerToken: string
+): Promise<void> {
+  const orderId = orderIdFromSession(session);
+  if (!orderId) return;
+
+  const order = await deps.getOrder(orderId);
+  if (!order) {
+    throw new Error(`Stripe webhook: unknown order id "${orderId}"`);
+  }
+
+  assertSessionIdMatches(orderId, order, session);
+
+  const stillOwn = await deps.renew(eventId, ownerToken, deps.leaseMs);
+  if (!stillOwn) {
+    throw new LeaseLostError();
+  }
+
+  // markNotCompleted only transitions an order that is still
+  // "awaiting_payment" — if a paid event has already (even out of order)
+  // moved it to "paid", this is a safe, correctly-refused no-op.
+  const result = await deps.markNotCompleted(orderId, status);
+  logTransitionOutcome(status, orderId, result);
+}
+
+function defaultGenerateOwnerToken(): string {
+  return crypto.randomUUID();
+}
+
+export async function processStripeEvent(event: Stripe.Event, deps: ProcessorDeps): Promise<ProcessResult> {
+  const ownerToken = (deps.generateOwnerToken ?? defaultGenerateOwnerToken)();
+
+  let claimOutcome: ClaimOutcome;
+  try {
+    claimOutcome = await deps.claim(event.id, ownerToken, deps.leaseMs);
+  } catch (err) {
+    console.error("Stripe webhook: failed to claim event:", err);
+    return { httpStatus: 500, body: { error: "Webhook handling error." } };
+  }
+
+  if (!claimOutcome.claimed) {
+    return { httpStatus: 200, body: { received: true, duplicate: true } };
+  }
+
+  try {
+    switch (event.type) {
+      case "checkout.session.completed":
+      case "checkout.session.async_payment_succeeded": {
+        await handlePaidSession(event.data.object as Stripe.Checkout.Session, deps, event.id, ownerToken);
+        break;
+      }
+      case "checkout.session.async_payment_failed": {
+        await handleUnpaidSession(
+          event.data.object as Stripe.Checkout.Session,
+          "payment_failed",
+          deps,
+          event.id,
+          ownerToken
+        );
+        break;
+      }
+      case "checkout.session.expired": {
+        await handleUnpaidSession(
+          event.data.object as Stripe.Checkout.Session,
+          "expired",
+          deps,
+          event.id,
+          ownerToken
+        );
+        break;
+      }
+      default:
+        break;
+    }
+  } catch (err) {
+    if (err instanceof LeaseLostError) {
+      // Another worker now owns this event and is responsible for it —
+      // nothing was mutated, so there's nothing to release or retry here.
+      return { httpStatus: 200, body: { received: true, duplicate: true } };
+    }
+    console.error("Stripe webhook handling error:", err);
+    try {
+      await deps.release(event.id, ownerToken);
+    } catch (releaseErr) {
+      console.error("Stripe webhook: failed to release lease after error:", releaseErr);
+    }
+    return { httpStatus: 500, body: { error: "Webhook handling error." } };
+  }
+
+  try {
+    await deps.complete(event.id, ownerToken);
+  } catch (err) {
+    // The order mutation above already succeeded (or was safely declined)
+    // — failing to record completion only risks a redundant future retry,
+    // which every mutation here is already safe to receive again. Log and
+    // still acknowledge success.
+    console.error("Stripe webhook: failed to mark event completed:", err);
+  }
+
+  return { httpStatus: 200, body: { received: true } };
+}
+
+// Re-exported for tests that want to assert on the error type without
+// importing it from deep inside this module's internals.
+export { LeaseLostError, SessionIdMismatchError };

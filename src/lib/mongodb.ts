@@ -6,7 +6,60 @@ import { MongoClient, type Db } from "mongodb";
 // In production, a module-scoped singleton is enough since the module is
 // only evaluated once per server instance.
 
-const DB_NAME = "drdesta";
+// Historical default, preserved for local development: if MONGODB_DB_NAME
+// isn't set and we're not running as a deployed Vercel Production/Preview
+// build, database selection behaves exactly as it always has.
+const LOCAL_DEFAULT_DB_NAME = "drdesta";
+
+// Database selection is environment-driven (MONGODB_DB_NAME), never derived
+// from whatever database name happens to appear in the MONGODB_URI
+// connection string's own path — a URI pointing at the same cluster for
+// both Preview and Production would otherwise give no isolation at all
+// between them, regardless of what each URI's path segment said.
+//
+// On a deployed Vercel environment (VERCEL_ENV is "production" or
+// "preview"), MONGODB_DB_NAME must be set, and must be exactly the
+// database that environment is allowed to use — missing or wrong values
+// fail loudly here, before any MongoDB connection is attempted, rather
+// than silently resolving to the wrong database. This is the guard that
+// prevents Preview from ever touching the Production database.
+function resolveDbName(): string {
+  const vercelEnv = process.env.VERCEL_ENV;
+  const configured = process.env.MONGODB_DB_NAME;
+
+  if (vercelEnv === "production") {
+    if (configured !== "drdesta") {
+      throw new Error(
+        `MONGODB_DB_NAME must be set to "drdesta" when VERCEL_ENV is "production" ` +
+          `(currently ${configured ? `"${configured}"` : "not set"}). Refusing to connect — ` +
+          `this guard exists to stop Production from ever resolving to the wrong database.`
+      );
+    }
+    return configured;
+  }
+
+  if (vercelEnv === "preview") {
+    if (configured !== "drdesta_test") {
+      throw new Error(
+        `MONGODB_DB_NAME must be set to "drdesta_test" when VERCEL_ENV is "preview" ` +
+          `(currently ${configured ? `"${configured}"` : "not set"}). Refusing to connect — ` +
+          `this guard exists to stop Preview from ever silently using the Production database.`
+      );
+    }
+    return configured;
+  }
+
+  // Not a deployed Vercel Production/Preview build (local development, a
+  // local "vercel dev" run, or any other environment): preserve existing
+  // behavior — default to the historical database name unless an explicit
+  // local override is configured.
+  return configured || LOCAL_DEFAULT_DB_NAME;
+}
+
+// Resolved and validated before any connection is opened below — a failed
+// guard throws here, at module load, so a MongoDB connection is never even
+// attempted with a wrong or missing database name.
+const DB_NAME = resolveDbName();
 
 function getUri(): string {
   const uri = process.env.MONGODB_URI;

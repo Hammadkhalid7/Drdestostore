@@ -2,6 +2,13 @@ import crypto from "crypto";
 import { getDb } from "@/lib/mongodb";
 import { generateOrderNumber, type OrderReviewData } from "@/lib/orderReview";
 import { type Order, type OrderStatus, type PaymentStatus, type CheckoutInput } from "@/lib/orderFormat";
+import {
+  applyOrderPaid,
+  applyOrderNotCompleted,
+  PAID_ELIGIBLE_STATUSES,
+  NOT_COMPLETED_ELIGIBLE_STATUSES,
+  type PaymentTransitionOutcome,
+} from "@/lib/paymentTransitions";
 
 const COLLECTION = "orders";
 
@@ -9,6 +16,19 @@ async function getCollection() {
   const db = await getDb();
   return db.collection<Order>(COLLECTION);
 }
+
+// Re-exported for backward compatibility: existing importers (tests,
+// stripeWebhookProcessor.ts) and anyone reading this file for "every
+// PaymentStatus the app has" context keep working unchanged. The pure
+// logic itself now lives in src/lib/paymentTransitions.ts, which has no
+// dependency on src/lib/mongodb.ts — see that file's comment for why.
+export {
+  applyOrderPaid,
+  applyOrderNotCompleted,
+  PAID_ELIGIBLE_STATUSES,
+  NOT_COMPLETED_ELIGIBLE_STATUSES,
+  type PaymentTransitionOutcome,
+};
 
 async function uniqueOrderId(): Promise<string> {
   const collection = await getCollection();
@@ -169,50 +189,24 @@ export async function attachStripeSession(id: string, stripeSessionId: string): 
   );
 }
 
-// Atomic: only transitions an order that is still "awaiting_payment" to
-// "paid", and only sets the fields in the same update. If the order was
-// already paid, already failed, or doesn't exist, the filter simply matches
-// nothing and this is a safe no-op — never a non-atomic
-// check-then-set race, and never overwrites an already-paid order.
+// Thin production wrappers over the pure, injectable functions above.
+// Returns a PaymentTransitionOutcome, not Order | null: callers must now
+// handle "already_paid", "not_found" and "unexpected_state" distinctly
+// from a real transition, rather than treating any non-match the same way.
 export async function markOrderPaid(
   id: string,
   info: { paymentIntentId: string; amount: number; currency: string }
-): Promise<Order | null> {
+): Promise<PaymentTransitionOutcome> {
   const collection = await getCollection();
-  const updatedAt = new Date().toISOString();
-  const result = await collection.findOneAndUpdate(
-    { id, paymentStatus: "awaiting_payment" },
-    {
-      $set: {
-        paymentStatus: "paid",
-        stripePaymentIntentId: info.paymentIntentId,
-        paidAmount: info.amount,
-        paidCurrency: info.currency,
-        updatedAt,
-      },
-    },
-    { returnDocument: "after", projection: { _id: 0 } }
-  );
-  return result ?? null;
+  return applyOrderPaid(collection, id, info);
 }
 
-// Atomic: only transitions an order OUT of "awaiting_payment" into a
-// failure/expiry state. Because the filter requires the current status to
-// still be "awaiting_payment", this can never fire after markOrderPaid has
-// already moved the order to "paid" — an old, out-of-order failure or
-// expiration event can never overwrite a paid order.
 export async function markOrderPaymentNotCompleted(
   id: string,
   status: "payment_failed" | "expired" | "session_creation_failed"
-): Promise<Order | null> {
+): Promise<PaymentTransitionOutcome> {
   const collection = await getCollection();
-  const updatedAt = new Date().toISOString();
-  const result = await collection.findOneAndUpdate(
-    { id, paymentStatus: "awaiting_payment" },
-    { $set: { paymentStatus: status, updatedAt } },
-    { returnDocument: "after", projection: { _id: 0 } }
-  );
-  return result ?? null;
+  return applyOrderNotCompleted(collection, id, status);
 }
 
 export async function updateOrderStatus(
